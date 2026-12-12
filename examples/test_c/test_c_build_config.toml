@@ -1,6 +1,6 @@
 # General
 [project]
-name = "test"
+name = "test_c"
 
 [output]
 type = "executable"
@@ -21,17 +21,13 @@ executable = "llvm-ar.exe"
 libs = [
     "firelink"
 ]
-
-lib_dirs = [
-    "../../build/firelink/windows/debug"
-]
 ##########
 
 # Windows toolchain: debug profile
 [target.windows.profile.debug.output]
-output_name = "test"
-build_dir = "build/test/windows/debug"
-obj_dir = "build/test/windows/debug/intermediate"
+output_name = "test_c"
+build_dir = "build/test_c/windows/debug"
+obj_dir = "build/test_c/windows/debug/intermediate"
 
 [target.windows.profile.debug.compiler]
 flags = [
@@ -49,13 +45,17 @@ flags = [
 flags = [
     "/DEBUG:FULL"
 ]
+
+lib_dirs = [
+    "../../build/firelink/windows/debug"
+]
 ##########
 
 # Windows toolchain: release profile
 [target.windows.profile.release.output]
-output_name = "test"
-build_dir = "build/test/windows/release"
-obj_dir = "build/test/windows/release/intermediate"
+output_name = "test_c"
+build_dir = "build/test_c/windows/release"
+obj_dir = "build/test_c/windows/release/intermediate"
 
 [target.windows.profile.release.compiler]
 flags = [
@@ -65,6 +65,11 @@ flags = [
     "/O2",
     "/MD",
     "/DNDEBUG"
+]
+
+[target.windows.profile.release.linker]
+lib_dirs = [
+    "../../build/firelink/windows/release"
 ]
 ##########
 
@@ -79,18 +84,13 @@ executable = "ar"
 libs = [
     "firelink"
 ]
-
-lib_dirs = [
-    "../../build/firelink/linux/debug"
-]
-
 ##########
 
 # Linux toolchain: debug profile
 [target.linux.profile.debug.output]
-output_name = "test"
-build_dir = "build/test/linux/debug"
-obj_dir = "build/test/linux/debug/intermediate"
+output_name = "test_c"
+build_dir = "build/test_c/linux/debug"
+obj_dir = "build/test_c/linux/debug/intermediate"
 
 [target.linux.profile.debug.compiler]
 flags = [
@@ -101,13 +101,18 @@ flags = [
     "-g",
     "-O0"
 ]
+
+[target.linux.profile.debug.linker]
+lib_dirs = [
+    "../../build/firelink/linux/debug"
+]
 ##########
 
 # Linux toolchain: release profile
 [target.linux.profile.release.output]
-output_name = "test"
-build_dir = "build/test/linux/release"
-obj_dir = "build/test/linux/release/intermediate"
+output_name = "test_c"
+build_dir = "build/test_c/linux/release"
+obj_dir = "build/test_c/linux/release/intermediate"
 
 [target.linux.profile.release.compiler]
 flags = [
@@ -117,5 +122,10 @@ flags = [
     "-fPIC",
     "-O3",
     "-DNDEBUG"
+]
+
+[target.linux.profile.release.linker]
+lib_dirs = [
+    "../../build/firelink/linux/release"
 ]
 ##########
