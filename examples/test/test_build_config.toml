@@ -1,0 +1,121 @@
+# General
+[project]
+name = "test"
+
+[output]
+type = "executable"
+
+[source]
+source_dirs = ["src"]
+include_dirs = ["../../include"]
+##########
+
+# Windows toolchain: General
+[target.windows.compiler]
+executable = "clang-cl"
+
+[target.windows.archiver]
+executable = "llvm-ar.exe"
+
+[target.windows.linker]
+libs = [
+    "firelink"
+]
+
+lib_dirs = [
+    "../../build/firelink/windows/debug"
+]
+##########
+
+# Windows toolchain: debug profile
+[target.windows.profile.debug.output]
+output_name = "test"
+build_dir = "build/test/windows/debug"
+obj_dir = "build/test/windows/debug/intermediate"
+
+[target.windows.profile.debug.compiler]
+flags = [
+    "/std:c17",
+    "/Wall",
+    "/clang:-Wextra",
+    "/Zi",
+    "/Od",
+    "/MDd",
+    "/RTC1",
+    "/D_DEBUG"
+]
+
+[target.windows.profile.debug.linker]
+flags = [
+    "/DEBUG:FULL"
+]
+##########
+
+# Windows toolchain: release profile
+[target.windows.profile.release.output]
+output_name = "test"
+build_dir = "build/test/windows/release"
+obj_dir = "build/test/windows/release/intermediate"
+
+[target.windows.profile.release.compiler]
+flags = [
+    "/std:c17",
+    "/Wall",
+    "/clang:-Wextra",
+    "/O2",
+    "/MD",
+    "/DNDEBUG"
+]
+##########
+
+# Linux toolchain: General
+[target.linux.compiler]
+executable = "clang"
+
+[target.linux.archiver]
+executable = "ar"
+
+[target.linux.linker]
+libs = [
+    "firelink"
+]
+
+lib_dirs = [
+    "../../build/firelink/linux/debug"
+]
+
+##########
+
+# Linux toolchain: debug profile
+[target.linux.profile.debug.output]
+output_name = "test"
+build_dir = "build/test/linux/debug"
+obj_dir = "build/test/linux/debug/intermediate"
+
+[target.linux.profile.debug.compiler]
+flags = [
+    "/std:c17",
+    "-Wall",
+    "/clang:-Wextra",
+    "-fPIC",
+    "-g",
+    "-O0"
+]
+##########
+
+# Linux toolchain: release profile
+[target.linux.profile.release.output]
+output_name = "test"
+build_dir = "build/test/linux/release"
+obj_dir = "build/test/linux/release/intermediate"
+
+[target.linux.profile.release.compiler]
+flags = [
+    "/std:c17",
+    "-Wall",
+    "/clang:-Wextra",
+    "-fPIC",
+    "-O3",
+    "-DNDEBUG"
+]
+##########
