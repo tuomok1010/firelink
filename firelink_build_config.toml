@@ -7,7 +7,10 @@ type = "shared"
 
 [source]
 source_dirs = ["src"]
-include_dirs = ["include"]
+include_dirs = [
+    "include",
+    "modules/io-core/core/include"
+]
 ##########
 
 # Windows toolchain: General
@@ -18,11 +21,12 @@ defines = [
 ]
 
 [target.windows.archiver]
-executable = "llvm-ar.exe"
+executable = "llvm-lib.exe"
 
 [target.windows.linker]
 libs = [
-    "Ws2_32"
+    "Ws2_32",
+    "fl_iocore"
 ]
 
 flags = [
@@ -43,19 +47,22 @@ obj_dir = "build/firelink/windows/debug/intermediate"
 
 [target.windows.profile.debug.compiler]
 flags = [
-    "/std:c17",
+    "/std:c++20",
     "/Wall",
     "/clang:-Wextra",
     "/Zi",
     "/Od",
     "/MDd",
-    "/RTC1",
     "/D_DEBUG"
 ]
 
 [target.windows.profile.debug.linker]
 flags = [
     "/DEBUG:FULL"
+]
+
+lib_dirs = [
+    "modules/io-core/core/build/core/windows/debug"
 ]
 ##########
 
@@ -67,18 +74,23 @@ obj_dir = "build/firelink/windows/release/intermediate"
 
 [target.windows.profile.release.compiler]
 flags = [
-    "/std:c17",
+    "/std:c++20",
     "/Wall",
     "/clang:-Wextra",
     "/O2",
     "/MD",
     "/DNDEBUG"
 ]
+
+[target.windows.profile.release.linker]
+lib_dirs = [
+    "modules/io-core/core/build/core/windows/release"
+]
 ##########
 
 # Linux toolchain: General
 [target.linux.compiler]
-executable = "clang"
+executable = "clang++"
 defines = [
     "BUILD_FIRELINK"
 ]
@@ -87,7 +99,9 @@ defines = [
 executable = "ar"
 
 [target.linux.linker]
-libs = []
+libs = [
+     "fl_iocore"
+]
 
 flags = [
     "-shared"
@@ -107,12 +121,18 @@ obj_dir = "build/firelink/linux/debug/intermediate"
 
 [target.linux.profile.debug.compiler]
 flags = [
-    "/std:c17",
+    "-std=c++20",
     "-Wall",
-    "/clang:-Wextra",
-    "-fPIC",
+    "-Wextra",
     "-g",
-    "-O0"
+    "-O0",
+    "-D_DEBUG",
+    "-fPIC"
+]
+
+[target.linux.profile.debug.linker]
+lib_dirs = [
+    "modules/io-core/core/build/core/linux/debug"
 ]
 ##########
 
@@ -124,11 +144,16 @@ obj_dir = "build/firelink/linux/release/intermediate"
 
 [target.linux.profile.release.compiler]
 flags = [
-    "/std:c17",
+    "-std=c++20",
     "-Wall",
-    "/clang:-Wextra",
-    "-fPIC",
+    "-Wextra",
     "-O3",
-    "-DNDEBUG"
+    "-DNDEBUG",
+    "-fPIC"
+]
+
+[target.linux.profile.release.linker]
+lib_dirs = [
+    "modules/io-core/core/build/core/linux/release"
 ]
 ##########

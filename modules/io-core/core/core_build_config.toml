@@ -1,0 +1,104 @@
+[project]
+name = "core"
+
+[output]
+type = "static"
+
+[source]
+source_dirs = ["src"]
+
+# Windows toolchain: General
+[target.windows.compiler]
+executable = "clang-cl"
+
+[target.windows.archiver]
+executable = "llvm-lib.exe"
+
+[target.windows.source]
+exclude_dirs = [
+    "src/platform/linux"
+]
+##########
+
+# Windows toolchain: debug profile
+[target.windows.profile.debug.output]
+output_name = "fl_iocore"
+build_dir = "build/core/windows/debug"
+obj_dir = "build/core/windows/debug/intermediate"
+
+[target.windows.profile.debug.compiler]
+flags = [
+    "/std:c17",
+    "/Wall",
+    "/clang:-Wextra",
+    "/Zi",
+    "/Od",
+    "/MDd",
+    "/D_DEBUG"
+]
+##########
+
+# Windows toolchain: release profile
+[target.windows.profile.release.output]
+output_name = "fl_iocore"
+build_dir = "build/core/windows/release"
+obj_dir = "build/core/windows/release/intermediate"
+
+[target.windows.profile.release.compiler]
+flags = [
+    "/std:c17",
+    "/Wall",
+    "/clang:-Wextra",
+    "/O2",
+    "/MD",
+    "/DNDEBUG"
+]
+##########
+
+# Linux toolchain: General
+[target.linux.compiler]
+executable = "clang"
+
+[target.linux.archiver]
+executable = "ar"
+
+[target.linux.source]
+exclude_dirs = [
+    "src/platform/windows"
+]
+##########
+
+# Linux toolchain: debug profile
+[target.linux.profile.debug.output]
+output_name = "fl_iocore"
+build_dir = "build/core/linux/debug"
+obj_dir = "build/core/linux/debug/intermediate"
+
+[target.linux.profile.debug.compiler]
+flags = [
+    "-std=c17",
+    "-Wall",
+    "-Wextra",
+    "-g",
+    "-O0",
+    "-D_DEBUG",
+    "-fPIC"
+]
+##########
+
+# Linux toolchain: release profile
+[target.linux.profile.release.output]
+output_name = "fl_iocore"
+build_dir = "build/core/linux/release"
+obj_dir = "build/core/linux/release/intermediate"
+
+[target.linux.profile.release.compiler]
+flags = [
+    "-std=c17",
+    "-Wall",
+    "-Wextra",
+    "-O3",
+    "-DNDEBUG",
+    "-fPIC"
+]
+##########
