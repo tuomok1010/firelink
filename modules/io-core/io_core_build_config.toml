@@ -10,13 +10,16 @@ source_dirs = ["src"]
 # Windows toolchain: General
 [target.windows.compiler]
 executable = "clang-cl"
+defines = [
+    "BACKEND_IOCP"
+]
 
 [target.windows.archiver]
 executable = "llvm-lib.exe"
 
 [target.windows.source]
 exclude_dirs = [
-    "src/platform/linux"
+    "src/backends/linux"
 ]
 ##########
 
@@ -58,13 +61,16 @@ flags = [
 # Linux toolchain: General
 [target.linux.compiler]
 executable = "clang"
+defines = [
+    "BACKEND_IO_URING"
+]
 
 [target.linux.archiver]
 executable = "ar"
 
 [target.linux.source]
 exclude_dirs = [
-    "src/platform/windows"
+    "src/backends/windows"
 ]
 ##########
 
