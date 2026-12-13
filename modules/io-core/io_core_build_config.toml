@@ -23,8 +23,8 @@ exclude_dirs = [
 # Windows toolchain: debug profile
 [target.windows.profile.debug.output]
 output_name = "fl_iocore"
-build_dir = "build/core/windows/debug"
-obj_dir = "build/core/windows/debug/intermediate"
+build_dir = "build/windows/debug"
+obj_dir = "build/windows/debug/intermediate"
 
 [target.windows.profile.debug.compiler]
 flags = [
@@ -41,8 +41,8 @@ flags = [
 # Windows toolchain: release profile
 [target.windows.profile.release.output]
 output_name = "fl_iocore"
-build_dir = "build/core/windows/release"
-obj_dir = "build/core/windows/release/intermediate"
+build_dir = "build/windows/release"
+obj_dir = "build/windows/release/intermediate"
 
 [target.windows.profile.release.compiler]
 flags = [
@@ -71,8 +71,8 @@ exclude_dirs = [
 # Linux toolchain: debug profile
 [target.linux.profile.debug.output]
 output_name = "fl_iocore"
-build_dir = "build/core/linux/debug"
-obj_dir = "build/core/linux/debug/intermediate"
+build_dir = "build/linux/debug"
+obj_dir = "build/linux/debug/intermediate"
 
 [target.linux.profile.debug.compiler]
 flags = [
@@ -89,8 +89,8 @@ flags = [
 # Linux toolchain: release profile
 [target.linux.profile.release.output]
 output_name = "fl_iocore"
-build_dir = "build/core/linux/release"
-obj_dir = "build/core/linux/release/intermediate"
+build_dir = "build/linux/release"
+obj_dir = "build/linux/release/intermediate"
 
 [target.linux.profile.release.compiler]
 flags = [

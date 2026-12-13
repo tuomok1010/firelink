@@ -1,5 +1,5 @@
-#ifndef FL_IOCP_H
-#define FL_IOCP_H
+#ifndef FL_IOCP_CORE_H
+#define FL_IOCP_CORE_H
 
 #ifdef __cplusplus
 extern "C"

@@ -9,7 +9,7 @@ type = "shared"
 source_dirs = ["src"]
 include_dirs = [
     "include",
-    "modules/io-core/core/include"
+    "modules/io-core/include"
 ]
 ##########
 
@@ -62,7 +62,7 @@ flags = [
 ]
 
 lib_dirs = [
-    "modules/io-core/core/build/core/windows/debug"
+    "modules/io-core/build/windows/debug"
 ]
 ##########
 
@@ -84,7 +84,7 @@ flags = [
 
 [target.windows.profile.release.linker]
 lib_dirs = [
-    "modules/io-core/core/build/core/windows/release"
+    "modules/io-core/build/windows/release"
 ]
 ##########
 
@@ -132,7 +132,7 @@ flags = [
 
 [target.linux.profile.debug.linker]
 lib_dirs = [
-    "modules/io-core/core/build/core/linux/debug"
+    "modules/io-core/build/linux/debug"
 ]
 ##########
 
@@ -154,6 +154,6 @@ flags = [
 
 [target.linux.profile.release.linker]
 lib_dirs = [
-    "modules/io-core/core/build/core/linux/release"
+    "modules/io-core/build/linux/release"
 ]
 ##########

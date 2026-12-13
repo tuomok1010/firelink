@@ -6,7 +6,7 @@ extern "C"
 {
 #endif
 
-  void core_test(void);
+  void io_core_test(void);
 
 #ifdef __cplusplus
 }
