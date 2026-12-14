@@ -26,7 +26,7 @@ fl_io_context_t* io_create(fl_io_backend_t backend)
   if (backend == IO_BACKEND_SELECT || backend == IO_BACKEND_DEFAULT)
     ctx->vtable = fl_backend_select();  
 #endif
-  if (backend == IO_BACKEND_SELECT)
+  if (backend == IO_BACKEND_SELECT || backend == IO_BACKEND_DEFAULT)
     ctx->vtable = fl_backend_select();
 
   if (ctx->vtable->init(ctx) != 0)
@@ -36,7 +36,7 @@ fl_io_context_t* io_create(fl_io_backend_t backend)
   }
   
   ctx->initialized = 1;
-  ctx->backend_type = backend;
+  ctx->backend = backend;
   return ctx;
 }
 

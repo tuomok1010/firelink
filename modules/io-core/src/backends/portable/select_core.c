@@ -1,43 +1,41 @@
-#ifdef _WIN32
-#include "iocp_core.h"
+#include "select_core.h"
 
-static const struct fl_io_backend_vtable iocp_vtable = {
-  .init = iocp_init,
-  .submit = iocp_submit,
-  .poll = iocp_poll,
-  .cancel = iocp_cancel,
-  .destroy = iocp_destroy,
+static const struct fl_io_backend_vtable select_vtable = {
+  .init = select_init,
+  .submit = select_submit,
+  .poll = select_poll,
+  .cancel = select_cancel,
+  .destroy = select_destroy,
 };
 
-int iocp_init(fl_io_context_t* ctx)
+int select_init(fl_io_context_t* ctx)
 {
-  return 0;
+  return -1;
 }
 
-int iocp_submit(fl_io_context_t* ctx, fl_io_operation_t* op)
+int select_submit(fl_io_context_t* ctx, fl_io_operation_t* op)
 {
-  return 0;
+  return -1;
 }
 
-int iocp_poll(fl_io_context_t* ctx,
+int select_poll(fl_io_context_t* ctx,
               fl_io_completion_t* completions, size_t capacity,
               int timeout_ms)
 {
-  return 0;
+  return -1;
 }
 
-int iocp_cancel(fl_io_context_t* ctx, fl_io_operation_t* op)
+int select_cancel(fl_io_context_t* ctx, fl_io_operation_t* op)
 {
-  return 0;
+  return -1;
 }
 
-void iocp_destroy(fl_io_context_t* ctx)
+void select_destroy(fl_io_context_t* ctx)
 {
   return;
 }
 
-const struct fl_io_backend_vtable* fl_backend_iocp(void)
+const struct fl_io_backend_vtable* fl_backend_select(void)
 {
-  return &iocp_vtable;
+  return &select_vtable;
 }
-#endif

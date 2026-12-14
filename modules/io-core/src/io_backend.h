@@ -24,6 +24,7 @@ extern "C"
     const struct fl_io_backend_vtable* vtable;
     void* backend_data;
     int initialized;
+    fl_io_backend_t backend;
   };
 
 #ifdef __cplusplus
