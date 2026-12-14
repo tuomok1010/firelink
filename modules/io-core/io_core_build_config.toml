@@ -10,8 +10,10 @@ source_dirs = ["src"]
 # Windows toolchain: General
 [target.windows.compiler]
 executable = "clang-cl"
-defines = [
-    "BACKEND_IOCP"
+
+[target.windows.linker]
+libs = [
+    "Kernel32"
 ]
 
 [target.windows.archiver]
@@ -37,7 +39,7 @@ flags = [
     "/Zi",
     "/Od",
     "/MDd",
-    "/D_DEBUG"
+    "/D_DEBUG",
 ]
 ##########
 
@@ -54,16 +56,13 @@ flags = [
     "/clang:-Wextra",
     "/O2",
     "/MD",
-    "/DNDEBUG"
+    "/DNDEBUG",
 ]
 ##########
 
 # Linux toolchain: General
 [target.linux.compiler]
 executable = "clang"
-defines = [
-    "BACKEND_IO_URING"
-]
 
 [target.linux.archiver]
 executable = "ar"

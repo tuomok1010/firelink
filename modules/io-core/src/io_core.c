@@ -17,16 +17,20 @@ fl_io_context_t* io_create(fl_io_backend_t backend)
     return NULL;
 
 #ifdef _WIN32
-  if (backend == IO_BACKEND_IOCP || backend == IO_BACKEND_DEFAULT)
+  if (backend == IO_BACKEND_IOCP ||
+      backend == IO_BACKEND_DEFAULT)
     ctx->vtable = fl_backend_iocp();
 #elif defined(__linux__)
-  if (backend == IO_BACKEND_IO_URING || backend == IO_BACKEND_DEFAULT)
+  if (backend == IO_BACKEND_IO_URING ||
+      backend == IO_BACKEND_DEFAULT)
     ctx->vtable = fl_backend_io_uring();
 #else
-  if (backend == IO_BACKEND_SELECT || backend == IO_BACKEND_DEFAULT)
-    ctx->vtable = fl_backend_select();  
+  if (backend == IO_BACKEND_SELECT ||
+      backend == IO_BACKEND_DEFAULT)
+    ctx->vtable = fl_backend_select();
 #endif
-  if (backend == IO_BACKEND_SELECT || backend == IO_BACKEND_DEFAULT)
+  if (backend == IO_BACKEND_SELECT ||
+      backend == IO_BACKEND_DEFAULT)
     ctx->vtable = fl_backend_select();
 
   if (ctx->vtable->init(ctx) != 0)
@@ -34,30 +38,48 @@ fl_io_context_t* io_create(fl_io_backend_t backend)
     free(ctx);
     return NULL;
   }
-  
+
   ctx->initialized = 1;
   ctx->backend = backend;
   return ctx;
 }
 
-void io_shutdown(fl_io_context_t* ctx)
+fl_io_error_t io_shutdown(fl_io_context_t* ctx)
 {
+  if (!ctx || !ctx->backend_data)
+    return IO_ERROR_INVALID_ARGUMENT;
 }
 
-void io_destroy(fl_io_context_t* ctx)
+fl_io_error_t io_destroy(fl_io_context_t* ctx)
 {
+  if (!ctx || !ctx->backend_data)
+    return IO_ERROR_INVALID_ARGUMENT;
 }
 
-int io_submit(fl_io_context_t* ctx, fl_io_operation_t* op)
+fl_io_error_t io_submit(fl_io_context_t* ctx,
+                        fl_io_operation_t* op)
 {
+  if (!ctx || !ctx->backend_data || !op)
+    return IO_ERROR_INVALID_ARGUMENT;
 }
 
-int io_poll(fl_io_context_t* ctx,
-            fl_io_completion_t* completions, size_t capacity,
-            int timeout_ms)
+fl_io_error_t io_poll(fl_io_context_t* ctx,
+                      fl_io_completion_t* completions,
+                      size_t capacity, int timeout_ms)
 {
+  if (!ctx || !ctx->backend_data || !completions)
+    return IO_ERROR_INVALID_ARGUMENT;
 }
 
-int io_cancel(fl_io_context_t* ctx, fl_io_operation_t* op)
+fl_io_error_t io_cancel(fl_io_context_t* ctx,
+                        fl_io_operation_t* op)
 {
+  if (!ctx || !ctx->backend_data || !op)
+    return IO_ERROR_INVALID_ARGUMENT;
+}
+
+fl_io_error_t io_associate(fl_io_context_t* ctx, void* handle)
+{
+  if (!ctx || !ctx->backend_data || !handle)
+    return IO_ERROR_INVALID_ARGUMENT;
 }

@@ -10,13 +10,14 @@ extern "C"
 
   struct fl_io_backend_vtable
   {
-    int (*init)(fl_io_context_t* ctx);
-    int (*submit)(fl_io_context_t* ctx, fl_io_operation_t* op);
-    int (*poll)(fl_io_context_t* ctx,
+    fl_io_error_t (*init)(fl_io_context_t* ctx);
+    fl_io_error_t (*submit)(fl_io_context_t* ctx, fl_io_operation_t* op);
+    fl_io_error_t (*poll)(fl_io_context_t* ctx,
                 fl_io_completion_t* completions,
                 size_t capacity, int timeout_ms);
-    int (*cancel)(fl_io_context_t* ctx, fl_io_operation_t* op);
-    void (*destroy)(fl_io_context_t* ctx);
+    fl_io_error_t (*cancel)(fl_io_context_t* ctx, fl_io_operation_t* op);
+    fl_io_error_t (*destroy)(fl_io_context_t* ctx);
+    fl_io_error_t (*io_associate)(fl_io_context_t* ctx, void* handle);
   };
 
   struct fl_io_context
@@ -26,6 +27,8 @@ extern "C"
     int initialized;
     fl_io_backend_t backend;
   };
+
+  fl_io_error_t map_error(int internal_error);
 
 #ifdef __cplusplus
 }
