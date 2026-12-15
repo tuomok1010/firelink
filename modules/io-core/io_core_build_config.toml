@@ -11,12 +11,17 @@ source_dirs = ["src"]
 [target.windows.compiler]
 executable = "clang-cl"
 
+[target.windows.linker]
+libs = [
+    "Kernel32"
+]
+
 [target.windows.archiver]
 executable = "llvm-lib.exe"
 
 [target.windows.source]
 exclude_dirs = [
-    "src/platform/linux"
+    "src/backends/linux"
 ]
 ##########
 
@@ -34,7 +39,7 @@ flags = [
     "/Zi",
     "/Od",
     "/MDd",
-    "/D_DEBUG"
+    "/D_DEBUG",
 ]
 ##########
 
@@ -51,7 +56,7 @@ flags = [
     "/clang:-Wextra",
     "/O2",
     "/MD",
-    "/DNDEBUG"
+    "/DNDEBUG",
 ]
 ##########
 
@@ -64,7 +69,7 @@ executable = "ar"
 
 [target.linux.source]
 exclude_dirs = [
-    "src/platform/windows"
+    "src/backends/windows"
 ]
 ##########
 

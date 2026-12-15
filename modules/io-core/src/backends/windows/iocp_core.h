@@ -1,12 +1,14 @@
 #ifndef FL_IOCP_CORE_H
 #define FL_IOCP_CORE_H
 
+#include "../../io_backend.h"
+
 #ifdef __cplusplus
 extern "C"
 {
 #endif
 
-void test_iocp(void);
+  const struct fl_io_backend_vtable* fl_backend_iocp(void);
 
 #ifdef __cplusplus
 }

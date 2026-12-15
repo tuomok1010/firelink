@@ -3,5 +3,6 @@
 #include "export.hpp"
 
 FIRELINK_API void firelink_test();
+FIRELINK_API void io_create_test();
 
 #endif
