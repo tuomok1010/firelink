@@ -6,6 +6,42 @@
 #endif
 #include <Windows.h>
 #include <stdlib.h>
+#include <stdio.h>
+
+static fl_io_error_t iocp_init(fl_io_context_t* ctx);
+static fl_io_error_t iocp_submit(fl_io_context_t* ctx,
+                                 fl_io_operation_t* op);
+static fl_io_error_t iocp_poll(fl_io_context_t* ctx,
+                               fl_io_completion_t* completions,
+                               size_t capacity, int timeout_ms,
+                               int* n_completions);
+static fl_io_error_t iocp_cancel(fl_io_context_t* ctx,
+                                 fl_io_operation_t* op);
+static fl_io_error_t iocp_destroy(fl_io_context_t* ctx);
+
+static fl_io_error_t iocp_associate(fl_io_context_t* ctx,
+                                    void* handle);
+
+static fl_io_error_t iocp_read_file(fl_io_context_t* ctx,
+                                    fl_io_operation_t* op);
+static fl_io_error_t iocp_write_file(fl_io_context_t* ctx,
+                                     fl_io_operation_t* op);
+static fl_io_error_t iocp_accept(fl_io_context_t* ctx,
+                                 fl_io_operation_t* op);
+static fl_io_error_t iocp_connect(fl_io_context_t* ctx,
+                                  fl_io_operation_t* op);
+static fl_io_error_t iocp_send(fl_io_context_t* ctx,
+                               fl_io_operation_t* op);
+static fl_io_error_t iocp_send_to(fl_io_context_t* ctx,
+                                  fl_io_operation_t* op);
+static fl_io_error_t iocp_recv(fl_io_context_t* ctx,
+                               fl_io_operation_t* op);
+static fl_io_error_t iocp_recv_from(fl_io_context_t* ctx,
+                                    fl_io_operation_t* op);
+static fl_io_error_t iocp_disconnect(fl_io_context_t* ctx,
+                                     fl_io_operation_t* op);
+static fl_io_error_t iocp_timeout(fl_io_context_t* ctx,
+                                  fl_io_operation_t* op);
 
 typedef struct
 {
@@ -15,9 +51,8 @@ typedef struct
 typedef struct
 {
   OVERLAPPED ov;
+  fl_io_operation_t* op;
 } iocp_op_user_data_t;
-
-static DWORD WINAPI iocp_completion_thread(LPVOID param);
 
 static const struct fl_io_backend_vtable iocp_vtable = {
   .init = iocp_init,
@@ -25,9 +60,9 @@ static const struct fl_io_backend_vtable iocp_vtable = {
   .poll = iocp_poll,
   .cancel = iocp_cancel,
   .destroy = iocp_destroy,
-};
+  .associate = iocp_associate};
 
-fl_io_error_t iocp_init(fl_io_context_t* ctx)
+static fl_io_error_t iocp_init(fl_io_context_t* ctx)
 {
   iocp_backend_data_t* data =
     (iocp_backend_data_t*)calloc(1, sizeof(*data));
@@ -48,40 +83,40 @@ fl_io_error_t iocp_init(fl_io_context_t* ctx)
   return FL_IO_E_NONE;
 }
 
-fl_io_error_t iocp_submit(fl_io_context_t* ctx,
+static fl_io_error_t iocp_submit(fl_io_context_t* ctx,
                           fl_io_operation_t* op)
 {
   fl_io_error_t res = 0;
   switch (op->type)
   {
-    case IO_OP_READ:
+    case FL_IO_OP_READ:
       res = iocp_read_file(ctx, op);
       break;
-    case IO_OP_WRITE:
+    case FL_IO_OP_WRITE:
       res = iocp_write_file(ctx, op);
       break;
-    case IO_OP_ACCEPT:
+    case FL_IO_OP_ACCEPT:
       res = iocp_accept(ctx, op);
       break;
-    case IO_OP_CONNECT:
+    case FL_IO_OP_CONNECT:
       res = iocp_connect(ctx, op);
       break;
-    case IO_OP_SEND:
+    case FL_IO_OP_SEND:
       res = iocp_send(ctx, op);
       break;
-    case IO_OP_SEND_TO:
+    case FL_IO_OP_SEND_TO:
       res = iocp_send_to(ctx, op);
       break;
-    case IO_OP_RECV:
+    case FL_IO_OP_RECV:
       res = iocp_recv(ctx, op);
       break;
-    case IO_OP_RECV_FROM:
+    case FL_IO_OP_RECV_FROM:
       res = iocp_recv_from(ctx, op);
       break;
-    case IO_OP_DISCONNECT:
+    case FL_IO_OP_DISCONNECT:
       res = iocp_disconnect(ctx, op);
       break;
-    case IO_OP_TIMEOUT:
+    case FL_IO_OP_TIMEOUT:
       res = iocp_timeout(ctx, op);
       break;
     default:
@@ -92,30 +127,79 @@ fl_io_error_t iocp_submit(fl_io_context_t* ctx,
   return res;
 }
 
-fl_io_error_t iocp_poll(fl_io_context_t* ctx,
+static fl_io_error_t iocp_poll(fl_io_context_t* ctx,
                         fl_io_completion_t* completions,
-                        size_t capacity, int timeout_ms)
+                        size_t capacity, int timeout_ms,
+                        int* n_completions)
 {
+  iocp_backend_data_t* data =
+    (iocp_backend_data_t*)ctx->backend_data;
 
-  return FL_IO_E_UNKNOWN;
+  LPOVERLAPPED_ENTRY entries =
+    (LPOVERLAPPED_ENTRY)calloc(capacity, sizeof(*entries));
+
+  ULONG removed = 0;
+  BOOL res = GetQueuedCompletionStatusEx(
+    data->iocp_handle, entries, (ULONG)capacity, &removed,
+    (DWORD)timeout_ms, FALSE);
+
+  if (res != TRUE)
+  {
+    DWORD err = GetLastError();
+    free(entries);
+    return map_error((int)err);
+  }
+
+  for (unsigned int i = 0; i < removed; ++i)
+  {
+    LPOVERLAPPED ov = entries[i].lpOverlapped;
+    iocp_op_user_data_t* state = (iocp_op_user_data_t*)ov;
+    completions[i].operation = state->op;
+    completions[i].user_data = state->op->user_data;
+    completions[i].result = map_error((int)ov->Internal);
+    completions[i].bytes_transferred =
+      entries[i].dwNumberOfBytesTransferred;
+
+    free(state);
+  }
+
+  *n_completions = (int)removed;
+  free(entries);
+  return FL_IO_E_NONE;
 }
 
-fl_io_error_t iocp_cancel(fl_io_context_t* ctx,
+static fl_io_error_t iocp_cancel(fl_io_context_t* ctx,
                           fl_io_operation_t* op)
 {
 
   return FL_IO_E_UNKNOWN;
 }
 
-fl_io_error_t iocp_destroy(fl_io_context_t* ctx)
+static fl_io_error_t iocp_destroy(fl_io_context_t* ctx)
 {
-
-  return FL_IO_E_UNKNOWN;
+  iocp_backend_data_t* data = (iocp_backend_data_t*)ctx->backend_data;
+  CloseHandle(data->iocp_handle);
+  free(ctx->backend_data);
+  ctx->backend_data = NULL;
+  return FL_IO_E_NONE;
 }
 
 static fl_io_error_t iocp_associate(fl_io_context_t* ctx,
                                     void* handle)
 {
+  iocp_backend_data_t* data =
+    (iocp_backend_data_t*)ctx->backend_data;
+
+  HANDLE res = CreateIoCompletionPort(
+    (HANDLE)handle, data->iocp_handle, (ULONG_PTR)handle, 0);
+
+  if (res == NULL)
+  {
+    DWORD err = GetLastError();
+    return map_error((int)err);
+  }
+
+  return FL_IO_E_NONE;
 }
 
 const struct fl_io_backend_vtable* fl_backend_iocp(void)
@@ -132,7 +216,7 @@ static fl_io_error_t iocp_read_file(fl_io_context_t* ctx,
   if (op_data == NULL)
     return FL_IO_E_UNKNOWN;
 
-  op->user_data = (void*)op_data;
+  op_data->op = op;
   BOOL res = ReadFile((HANDLE)op->handle, op->buffer, op->size,
                       NULL, &op_data->ov);
   if (res != TRUE)

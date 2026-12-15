@@ -11,29 +11,29 @@ extern "C"
 
   typedef enum
   {
-    IO_BACKEND_DEFAULT,
-    IO_BACKEND_IOCP,
-    IO_BACKEND_IO_URING,
-    IO_BACKEND_SELECT
+    FL_IO_BACKEND_DEFAULT,
+    FL_IO_BACKEND_IOCP,
+    FL_IO_BACKEND_IO_URING,
+    FL_IO_BACKEND_SELECT
   } fl_io_backend_t;
 
   typedef enum
   {
     // Files
-    IO_OP_READ,
-    IO_OP_WRITE,
+    FL_IO_OP_READ,
+    FL_IO_OP_WRITE,
 
     // Sockets
-    IO_OP_ACCEPT,
-    IO_OP_CONNECT,
-    IO_OP_SEND,
-    IO_OP_SEND_TO,
-    IO_OP_RECV,
-    IO_OP_RECV_FROM,
-    IO_OP_DISCONNECT,
+    FL_IO_OP_ACCEPT,
+    FL_IO_OP_CONNECT,
+    FL_IO_OP_SEND,
+    FL_IO_OP_SEND_TO,
+    FL_IO_OP_RECV,
+    FL_IO_OP_RECV_FROM,
+    FL_IO_OP_DISCONNECT,
 
     // Timers
-    IO_OP_TIMEOUT
+    FL_IO_OP_TIMEOUT
   } fl_io_op_type_t;
 
   typedef struct
@@ -63,7 +63,7 @@ extern "C"
 
   /* Completions */
   fl_io_error_t io_poll(fl_io_context_t* ctx, fl_io_completion_t* completions,
-              size_t capacity, int timeout_ms);
+			size_t capacity, int timeout_ms, int* n_completions);
 
   /* Cancellation */
   fl_io_error_t io_cancel(fl_io_context_t* ctx, fl_io_operation_t* op);

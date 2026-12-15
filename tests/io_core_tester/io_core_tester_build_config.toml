@@ -1,0 +1,139 @@
+# General
+[project]
+name = "io core tester"
+
+[output]
+type = "executable"
+
+[source]
+source_dirs = ["src"]
+include_dirs = [
+    "../../modules/io-core/include"
+]
+
+##########
+# Windows toolchain: General
+
+[target.windows.compiler]
+executable = "clang-cl"
+
+[target.windows.archiver]
+executable = "llvm-lib.exe"
+
+[target.windows.linker]
+libs = [
+    "Ws2_32",
+    "fl_iocore"
+]
+
+##########
+# Windows toolchain: debug profile
+
+[target.windows.profile.debug.output]
+output_name = "io_core_tester"
+build_dir = "build/test/windows/debug"
+obj_dir = "build/test/windows/debug/intermediate"
+
+[target.windows.profile.debug.compiler]
+flags = [
+    "/std:c++20",
+    "/W4",
+    "/clang:-Wextra",
+    "/Zi",
+    "/Od",
+    "/MDd",
+    "/D_DEBUG"
+]
+
+[target.windows.profile.debug.linker]
+flags = [
+    "/DEBUG:FULL"
+]
+
+lib_dirs = [
+    "../../modules/io-core/build/windows/debug"
+]
+
+##########
+# Windows toolchain: release profile
+
+[target.windows.profile.release.output]
+output_name = "io_core_tester"
+build_dir = "build/test/windows/release"
+obj_dir = "build/test/windows/release/intermediate"
+
+[target.windows.profile.release.compiler]
+flags = [
+    "/std:c++20",
+    "/W4",
+    "/clang:-Wextra",
+    "/O2",
+    "/MD",
+    "/DNDEBUG"
+]
+
+[target.windows.profile.release.linker]
+lib_dirs = [
+    "../../modules/io-core/build/windows/release"
+]
+
+##########
+# Linux toolchain: General
+
+[target.linux.compiler]
+executable = "clang++"
+
+[target.linux.archiver]
+executable = "ar"
+
+[target.linux.linker]
+libs = [
+    "fl_iocore"
+]
+
+##########
+# Linux toolchain: debug profile
+
+[target.linux.profile.debug.output]
+output_name = "io_core_tester"
+build_dir = "build/test/linux/debug"
+obj_dir = "build/test/linux/debug/intermediate"
+
+[target.linux.profile.debug.compiler]
+flags = [
+    "-std=c++20",
+    "-Wall",
+    "-Wextra",
+    "-fPIC",
+    "-g",
+    "-O0",
+    "-D_DEBUG"
+]
+
+[target.linux.profile.debug.linker]
+lib_dirs = [
+    "../../modules/io-core/build/linux/debug"
+]
+
+##########
+# Linux toolchain: release profile
+
+[target.linux.profile.release.output]
+output_name = "io_core_tester"
+build_dir = "build/test/linux/release"
+obj_dir = "build/test/linux/release/intermediate"
+
+[target.linux.profile.release.compiler]
+flags = [
+    "-std=c++20",
+    "-Wall",
+    "-Wextra",
+    "-fPIC",
+    "-O3",
+    "-DNDEBUG"
+]
+
+[target.linux.profile.release.linker]
+lib_dirs = [
+    "../../modules/io-core/build/linux/release"
+]

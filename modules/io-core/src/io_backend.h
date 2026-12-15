@@ -6,18 +6,22 @@ extern "C"
 {
 #endif
 
-#include "../include/io_core.h"
+#include "../include/io_core/io_core.h"
 
   struct fl_io_backend_vtable
   {
     fl_io_error_t (*init)(fl_io_context_t* ctx);
-    fl_io_error_t (*submit)(fl_io_context_t* ctx, fl_io_operation_t* op);
+    fl_io_error_t (*submit)(fl_io_context_t* ctx,
+                            fl_io_operation_t* op);
     fl_io_error_t (*poll)(fl_io_context_t* ctx,
-                fl_io_completion_t* completions,
-                size_t capacity, int timeout_ms);
-    fl_io_error_t (*cancel)(fl_io_context_t* ctx, fl_io_operation_t* op);
+                          fl_io_completion_t* completions,
+                          size_t capacity, int timeout_ms,
+                          int* n_completions);
+    fl_io_error_t (*cancel)(fl_io_context_t* ctx,
+                            fl_io_operation_t* op);
     fl_io_error_t (*destroy)(fl_io_context_t* ctx);
-    fl_io_error_t (*io_associate)(fl_io_context_t* ctx, void* handle);
+    fl_io_error_t (*associate)(fl_io_context_t* ctx,
+                               void* handle);
   };
 
   struct fl_io_context

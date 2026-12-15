@@ -1,6 +1,6 @@
 #include "../include/firelink/firelink_test.hpp"
 #include <stdio.h>
-#include "io_core.h"
+#include "/io_core/io_core.h"
 
 void firelink_test()
 {
