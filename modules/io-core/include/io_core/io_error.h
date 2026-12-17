@@ -50,7 +50,8 @@ extern "C"
     FL_IO_E_HOST_DOWN,
     FL_IO_E_HOST_UNREACHABLE,
 
-    FL_IO_E_INVALID_ARGUMENT
+    FL_IO_E_INVALID_ARGUMENT,
+
   } fl_io_error_t;
 
 #ifdef __cplusplus

@@ -17,23 +17,53 @@ fl_io_context_t* io_create(fl_io_backend_t backend)
     return NULL;
 
 #ifdef _WIN32
-  if (backend == FL_IO_BACKEND_IOCP ||
-      backend == FL_IO_BACKEND_DEFAULT)
-    ctx->vtable = fl_backend_iocp();
-#elif defined(__linux__)
-  if (backend == IO_BACKEND_IO_URING ||
-      backend == IO_BACKEND_DEFAULT)
-    ctx->vtable = fl_backend_io_uring();
-#else
-  if (backend == IO_BACKEND_SELECT ||
-      backend == IO_BACKEND_DEFAULT)
-    ctx->vtable = fl_backend_select();
-#endif
-  if (backend == FL_IO_BACKEND_SELECT ||
-      backend == FL_IO_BACKEND_DEFAULT)
-    ctx->vtable = fl_backend_select();
+  switch (backend)
+  {
+    case FL_IO_BACKEND_DEFAULT:
+    case FL_IO_BACKEND_IOCP:
+      ctx->vtable = fl_backend_iocp();
+      break;
 
-  if (ctx->vtable->init(ctx) != FL_IO_E_NONE)
+    case FL_IO_BACKEND_SELECT:
+      ctx->vtable = fl_backend_select();
+      break;
+
+    default:
+      free(ctx);
+      return NULL;
+  }
+#elif defined(__linux__)
+  switch (backend)
+  {
+    case FL_IO_BACKEND_DEFAULT:
+    case FL_IO_BACKEND_IO_URING:
+      ctx->vtable = fl_backend_io_uring();
+      break;
+
+    case FL_IO_BACKEND_SELECT:
+      ctx->vtable = fl_backend_select();
+      break;
+
+    default:
+      free(ctx);
+      return NULL;
+  }
+#else
+  switch (backend)
+  {
+    case FL_IO_BACKEND_DEFAULT:
+    case FL_IO_BACKEND_SELECT:
+      ctx->vtable = fl_backend_select();
+      break;
+
+    default:
+      free(ctx);
+      return NULL;
+  }
+#endif
+
+  fl_io_error_t err = ctx->vtable->init(ctx);
+  if (err != FL_IO_E_NONE)
   {
     free(ctx);
     return NULL;

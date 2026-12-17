@@ -1,5 +1,10 @@
 #ifndef FL_IO_CORE_H
 #define FL_IO_CORE_H
+
+#if defined(__linux__)
+#include <stddef.h> // For size_t type
+#endif
+
 #include "io_error.h"
 
 #ifdef __cplusplus
