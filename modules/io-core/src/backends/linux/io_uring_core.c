@@ -96,6 +96,15 @@ typedef struct
   int io_uring_fd;
   io_uring_sq_ring_t sq_ring;
   io_uring_cq_ring_t cq_ring;
+
+  void* sq_ring_ptr;
+  void* cq_ring_ptr;
+
+  size_t sq_ring_size;
+  size_t cq_ring_size;
+
+  size_t sqes_size;
+
 } io_uring_backend_data_t;
 
 typedef struct
@@ -120,20 +129,17 @@ static fl_io_error_t io_uring_init(fl_io_context_t* ctx)
     return FL_IO_E_UNKNOWN;
 
   struct io_uring_params p;
-  int ring_fd;
   void* sq_ptr;
   void* cq_ptr;
 
-  fprintf(stdout, "calling io_uring_setup()...");
   memset(&p, 0, sizeof(p));
-  ring_fd = io_uring_setup(QUEUE_DEPTH, &p);
-  if (ring_fd < 0)
+  data->io_uring_fd = io_uring_setup(QUEUE_DEPTH, &p);
+  if (data->io_uring_fd < 0)
   {
-    int err = -ring_fd;
+    int err = -data->io_uring_fd;
     free(data);
     return map_error(err);
   }
-  fprintf(stdout, "done");
 
   /*
    * io_uring communication happens via 2 shared kernel-user
@@ -162,18 +168,17 @@ static fl_io_error_t io_uring_init(fl_io_context_t* ctx)
   /* Map in the submission and completion queue ring buffers.
    *  Kernels < 5.4 only map in the submission queue, though.
    */
-  fprintf(stdout, "mmapping sq_ptr...");
   sq_ptr = mmap(0, sring_size, PROT_READ | PROT_WRITE,
-                MAP_SHARED | MAP_POPULATE, ring_fd,
+                MAP_SHARED | MAP_POPULATE, data->io_uring_fd,
                 IORING_OFF_SQ_RING);
 
   if (sq_ptr == MAP_FAILED)
   {
     int err = errno;
+    close(data->io_uring_fd);
     free(data);
     return map_error(err);
   }
-  fprintf(stdout, "done");
 
   if (p.features & IORING_FEAT_SINGLE_MMAP)
   {
@@ -183,45 +188,55 @@ static fl_io_error_t io_uring_init(fl_io_context_t* ctx)
   {
     /* Map in the completion queue ring buffer in older kernels
      * separately */
-    fprintf(stdout, "mmapping cq_ptr...");
     cq_ptr = mmap(0, cring_size, PROT_READ | PROT_WRITE,
-                  MAP_SHARED | MAP_POPULATE, ring_fd,
+                  MAP_SHARED | MAP_POPULATE, data->io_uring_fd,
                   IORING_OFF_CQ_RING);
 
     if (cq_ptr == MAP_FAILED)
     {
       int err = errno;
+      munmap(sq_ptr, sring_size);
+      close(data->io_uring_fd);
       free(data);
       return map_error(err);
     }
-    fprintf(stdout, "done");
   }
 
   /* Save useful fields for later easy reference */
   data->sq_ring.tail = sq_ptr + p.sq_off.tail;
   data->sq_ring.ring_mask = sq_ptr + p.sq_off.ring_mask;
   data->sq_ring.array = sq_ptr + p.sq_off.array;
+  data->sq_ring.head = sq_ptr + p.sq_off.head;
+  data->sq_ring.ring_entries = sq_ptr + p.sq_off.ring_entries;
+  data->sq_ring_ptr = sq_ptr;
+  data->sq_ring_size = sring_size;
+  data->sqes_size = p.sq_entries * sizeof(struct io_uring_sqe);
 
   /* Map in the submission queue entries array */
-  fprintf(stdout, "mmapping sqes...");
   data->sq_ring.sqes =
     mmap(0, p.sq_entries * sizeof(struct io_uring_sqe),
          PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE,
-         ring_fd, IORING_OFF_SQES);
+         data->io_uring_fd, IORING_OFF_SQES);
 
   if (data->sq_ring.sqes == MAP_FAILED)
   {
     int err = errno;
+    if (cq_ptr != sq_ptr)
+      munmap(cq_ptr, cring_size);
+
+    munmap(sq_ptr, sring_size);
+    close(data->io_uring_fd);
     free(data);
     return map_error(err);
   }
-  fprintf(stdout, "done");
 
   /* Save useful fields for later easy reference */
   data->cq_ring.head = cq_ptr + p.cq_off.head;
   data->cq_ring.tail = cq_ptr + p.cq_off.tail;
   data->cq_ring.ring_mask = cq_ptr + p.cq_off.ring_mask;
   data->cq_ring.cqes = cq_ptr + p.cq_off.cqes;
+  data->cq_ring_ptr = cq_ptr;
+  data->cq_ring_size = cring_size;
 
   ctx->backend_data = data;
   return FL_IO_E_NONE;
@@ -327,7 +342,23 @@ static fl_io_error_t io_uring_cancel(fl_io_context_t* ctx,
 
 static fl_io_error_t io_uring_destroy(fl_io_context_t* ctx)
 {
-  return FL_IO_E_UNKNOWN;
+  io_uring_backend_data_t* data = ctx->backend_data;
+
+  if (!data)
+    return FL_IO_E_INVALID_ARGUMENT;
+
+  munmap(data->sq_ring.sqes, data->sqes_size);
+
+  if (data->cq_ring_ptr != data->sq_ring_ptr)
+    munmap(data->cq_ring_ptr, data->cq_ring_size);
+
+  munmap(data->sq_ring_ptr, data->sq_ring_size);
+
+  close(data->io_uring_fd);
+
+  free(data);
+  ctx->backend_data = NULL;
+  return FL_IO_E_NONE;
 }
 
 static fl_io_error_t io_uring_associate(fl_io_context_t* ctx,
@@ -347,6 +378,9 @@ static fl_io_error_t io_uring_read_file(fl_io_context_t* ctx,
   io_uring_backend_data_t* backend_data =
     (io_uring_backend_data_t*)ctx->backend_data;
 
+  if (op->size > UINT32_MAX)
+    return FL_IO_E_INVALID_ARGUMENT;
+
   io_uring_op_user_data_t* op_data =
     (io_uring_op_user_data_t*)calloc(1, sizeof(*op_data));
 
@@ -355,22 +389,28 @@ static fl_io_error_t io_uring_read_file(fl_io_context_t* ctx,
 
   op_data->op = op;
 
-  unsigned index, tail;
+  unsigned head =
+    io_uring_smp_load_acquire(backend_data->sq_ring.head);
+  unsigned tail = *backend_data->sq_ring.tail;
+  if (tail - head >= *backend_data->sq_ring.ring_entries)
+  {
+    free(op_data);
+    return FL_IO_E_WOULD_BLOCK;
+  }
 
-  /* Add our submission queue entry to the tail of the SQE ring
-   * buffer */
-  tail = *backend_data->sq_ring.tail;
-  index = tail & *backend_data->sq_ring.ring_mask;
+  unsigned index = tail & *backend_data->sq_ring.ring_mask;
+
   struct io_uring_sqe* sqe = &backend_data->sq_ring.sqes[index];
+  memset(sqe, 0, sizeof(*sqe));
 
   /* Fill in the parameters required for the read or write
    * operation */
   sqe->opcode = IORING_OP_READ;
-  sqe->fd = *(int*)op->handle;
-  sqe->addr = (unsigned long)op->buffer;
+  sqe->fd = (int)(intptr_t)op->handle;
+  sqe->addr = (uint64_t)(uintptr_t)op->buffer;
   sqe->len = op->size;
   sqe->off = 0; // TODO: Support offset??
-  sqe->user_data = (unsigned long)op_data;
+  sqe->user_data = (uint64_t)(uintptr_t)op_data;
 
   backend_data->sq_ring.array[index] = index;
   tail++;
@@ -382,12 +422,20 @@ static fl_io_error_t io_uring_read_file(fl_io_context_t* ctx,
    * Tell the kernel we have submitted an event with the
    * io_uring_enter() system call.
    * */
-  int ret = io_uring_enter(backend_data->io_uring_fd, 1, 0, 0);
+  int ret = io_uring_enter(backend_data->io_uring_fd, 1, 1,
+                           IORING_ENTER_GETEVENTS);
+  // int ret = io_uring_enter(backend_data->io_uring_fd, 1, 0,
+  // 0);
   if (ret < 0)
   {
     int err = -ret;
-    free(op_data);
+    // free(op_data); // NOTE: If io_uring_enter() fails, that
+    // does not necessarily mean the SQE has been discarded
     return map_error(err);
+  }
+  else if (ret == 0)
+  {
+    // TODO: Handle pending sqes???
   }
 
   return FL_IO_E_NONE;

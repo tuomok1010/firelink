@@ -32,13 +32,13 @@ FL_FileHandle GetFileHandle(const char* file)
     fprintf(stderr, "CreateFileA() error %lu\n", err);
     return FL_INVALID_FILE_HANDLE;
   }
-  
+
   return h;
 }
 
 void CloseFileHandle(FL_FileHandle handle)
 {
-    CloseHandle(handle);
+  CloseHandle(handle);
 }
 
 #elif defined(__linux__)
@@ -53,13 +53,12 @@ FL_FileHandle GetFileHandle(const char* file)
     fprintf(stderr, "open() error %d\n", err);
     return FL_INVALID_FILE_HANDLE;
   }
-
   return h;
 }
 
 void CloseFileHandle(FL_FileHandle handle)
 {
-    close(handle);
+  close(handle);
 }
 #endif
 
@@ -69,10 +68,9 @@ int main(int argc, char** argv)
   if (h_file == FL_INVALID_FILE_HANDLE)
   {
     fprintf(stderr, "GetFileHandle() error\n");
-    return -1;
+    return 1;
   }
 
-  fprintf(stdout, "calling io_create()");
   fl_io_context_t* ctx = io_create(backend);
   if (!ctx)
   {
@@ -123,7 +121,7 @@ int main(int argc, char** argv)
   }
 
   fprintf(stdout, "Read success! Data:\n");
-  fprintf(stdout, "%s", buffer);
+  fprintf(stdout, "%s\n", buffer);
 
   io_destroy(ctx);
   return 0;
