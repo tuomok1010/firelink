@@ -1,4 +1,5 @@
 #include "io_backend.h"
+#include <asm-generic/errno-base.h>
 
 #ifdef _WIN32
 #include <winerror.h>
@@ -7,6 +8,16 @@
 #include <errno.h>
 #include <netdb.h>
 #endif
+
+/*
+TODO: Split errors into platform specific mapping functions and
+files For example:
+
+io_winsock_error.c --> contains WSAGetLastError() errors mapped
+to firelink errors
+
+io_errno.c --> contains errno errors mapped to firelink errors
+ */
 
 #ifdef _WIN32
 fl_io_error_t map_error(int internal_error)
@@ -93,10 +104,11 @@ fl_io_error_t map_error(int internal_error)
 #elif defined(__linux__)
 fl_io_error_t map_error(int internal_error)
 {
-  switch (err)
+  switch (internal_error)
   {
     case 0:
       return FL_IO_E_NONE;
+
     case EWOULDBLOCK:
       return FL_IO_E_WOULD_BLOCK;
     case EINPROGRESS:
@@ -161,6 +173,7 @@ fl_io_error_t map_error(int internal_error)
       return FL_IO_E_HOST_UNREACHABLE;
     case EINVAL:
       return FL_IO_E_INVALID_ARGUMENT;
+
     default:
       return FL_IO_E_UNKNOWN;
   }

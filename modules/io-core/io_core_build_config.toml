@@ -63,6 +63,9 @@ flags = [
 # Linux toolchain: General
 [target.linux.compiler]
 executable = "clang"
+defines = [
+    "_GNU_SOURCE"
+]
 
 [target.linux.archiver]
 executable = "ar"
