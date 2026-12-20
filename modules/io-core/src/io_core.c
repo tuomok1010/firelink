@@ -9,6 +9,7 @@
 
 #include <string.h>
 #include <stdlib.h>
+#include <limits.h>
 
 fl_io_context_t* io_create(fl_io_backend_t backend)
 {
@@ -106,6 +107,14 @@ fl_io_error_t io_poll(fl_io_context_t* ctx,
 {
   if (!ctx || !ctx->backend_data || !completions)
     return FL_IO_E_INVALID_ARGUMENT;
+
+  if (capacity > INT_MAX || timeout_ms < -1)
+    return FL_IO_E_INVALID_ARGUMENT;
+
+  if (capacity == 0)
+    return FL_IO_E_NONE;
+
+  *n_completions = 0;
 
   return ctx->vtable->poll(ctx, completions, capacity,
                            timeout_ms, n_completions);

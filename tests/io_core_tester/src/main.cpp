@@ -96,7 +96,7 @@ int main(int argc, char** argv)
   op.buffer = buffer;
   op.size = sizeof(buffer);
   op.user_data = (void*)&user_data_test;
-
+  /*
   e = io_submit(ctx, &op);
   if (e != FL_IO_E_NONE)
   {
@@ -104,14 +104,15 @@ int main(int argc, char** argv)
     io_destroy(ctx);
     return 1;
   }
-
+  */
   int completed_count = 0;
   fl_io_completion_t completed_ops[32];
   memset(completed_ops, 0, sizeof(completed_ops));
 
+  fprintf(stdout, "polling..."); 
   e = io_poll(ctx, completed_ops,
               sizeof(completed_ops) / sizeof(completed_ops[0]),
-              1000, &completed_count);
+              10000, &completed_count);
 
   if (e != FL_IO_E_NONE)
   {

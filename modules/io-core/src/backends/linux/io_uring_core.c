@@ -11,6 +11,60 @@
 #include <stdatomic.h>
 #include <linux/io_uring.h>
 
+/*io_uring*/
+#define QUEUE_DEPTH 64
+#define BLOCK_SZ 1024
+
+/* Macros for barriers needed by io_uring */
+#define io_uring_smp_store_release(p, v)                       \
+  atomic_store_explicit((_Atomic __typeof__(*(p))*)(p), (v),   \
+                        memory_order_release)
+#define io_uring_smp_load_acquire(p)                           \
+  atomic_load_explicit((_Atomic __typeof__(*(p))*)(p),         \
+                       memory_order_acquire)
+
+typedef struct
+{
+  unsigned* head;
+  unsigned* tail;
+  unsigned* ring_mask;
+  unsigned* ring_entries;
+  unsigned* flags;
+  unsigned* array;
+  struct io_uring_sqe* sqes;
+} io_uring_sq_ring_t;
+
+typedef struct
+{
+  unsigned* head;
+  unsigned* tail;
+  unsigned* ring_mask;
+  unsigned* ring_entries;
+  struct io_uring_cqe* cqes;
+} io_uring_cq_ring_t;
+
+typedef struct
+{
+  int io_uring_fd;
+  uint32_t features;
+  io_uring_sq_ring_t sq_ring;
+  io_uring_cq_ring_t cq_ring;
+
+  void* sq_ring_ptr;
+  void* cq_ring_ptr;
+
+  size_t sq_ring_size;
+  size_t cq_ring_size;
+
+  size_t sqes_size;
+
+} io_uring_backend_data_t;
+
+typedef struct
+{
+  fl_io_operation_t* op;
+} io_uring_op_user_data_t;
+
 /*
 These are the public API functions for the vtable
  */
@@ -52,65 +106,36 @@ static fl_io_error_t io_uring_disconnect(fl_io_context_t* ctx,
 static fl_io_error_t io_uring_timeout(fl_io_context_t* ctx,
                                       fl_io_operation_t* op);
 
-/*io_uring*/
-#define QUEUE_DEPTH 64
-#define BLOCK_SZ 1024
-
-/* Macros for barriers needed by io_uring */
-#define io_uring_smp_store_release(p, v)                       \
-  atomic_store_explicit((_Atomic __typeof__(*(p))*)(p), (v),   \
-                        memory_order_release)
-#define io_uring_smp_load_acquire(p)                           \
-  atomic_load_explicit((_Atomic __typeof__(*(p))*)(p),         \
-                       memory_order_acquire)
-
+/*
+  Helpers for working with io_uring
+ */
 static int io_uring_setup(unsigned entries,
                           struct io_uring_params* p);
 
-static int io_uring_enter(int ring_fd, unsigned int to_submit,
+static int io_uring_enter(unsigned int fd,
+                          unsigned int to_submit,
                           unsigned int min_complete,
                           unsigned int flags);
 
-typedef struct
-{
-  unsigned* head;
-  unsigned* tail;
-  unsigned* ring_mask;
-  unsigned* ring_entries;
-  unsigned* flags;
-  unsigned* array;
-  struct io_uring_sqe* sqes;
-} io_uring_sq_ring_t;
+static int io_uring_enter_ext(unsigned int fd,
+                              unsigned int to_submit,
+                              unsigned int min_complete,
+                              unsigned int flags,
+                              const void* arg, size_t argsz);
 
-typedef struct
-{
-  unsigned* head;
-  unsigned* tail;
-  unsigned* ring_mask;
-  unsigned* ring_entries;
-  struct io_uring_cqe* cqes;
-} io_uring_cq_ring_t;
+static fl_io_error_t
+io_uring_queue_sqe(io_uring_sq_ring_t* sq_ring,
+                   const struct io_uring_sqe* sqe);
 
-typedef struct
-{
-  int io_uring_fd;
-  io_uring_sq_ring_t sq_ring;
-  io_uring_cq_ring_t cq_ring;
+static fl_io_error_t
+io_uring_flush_sq(int ring_fd, io_uring_sq_ring_t* sq_ring);
 
-  void* sq_ring_ptr;
-  void* cq_ring_ptr;
+static fl_io_error_t
+io_uring_wait_timeout(io_uring_backend_data_t* data,
+                      int timeout_ms);
 
-  size_t sq_ring_size;
-  size_t cq_ring_size;
-
-  size_t sqes_size;
-
-} io_uring_backend_data_t;
-
-typedef struct
-{
-  fl_io_operation_t* op;
-} io_uring_op_user_data_t;
+static fl_io_error_t
+io_uring_wait(io_uring_backend_data_t* data, int timeout_ms);
 
 static const struct fl_io_backend_vtable io_uring_vtable = {
   .init = io_uring_init,
@@ -140,6 +165,9 @@ static fl_io_error_t io_uring_init(fl_io_context_t* ctx)
     free(data);
     return map_error(err);
   }
+
+  // Save supported kernel features.
+  data->features = p.features;
 
   /*
    * io_uring communication happens via 2 shared kernel-user
@@ -294,12 +322,27 @@ io_uring_poll(fl_io_context_t* ctx,
   io_uring_backend_data_t* data =
     (io_uring_backend_data_t*)ctx->backend_data;
 
-  /* Read barrier */
-  unsigned head = io_uring_smp_load_acquire(data->cq_ring.head);
+  unsigned head = *data->cq_ring.head;
+  unsigned tail = io_uring_smp_load_acquire(data->cq_ring.tail);
+
+  /*
+   * If no completions available, wait for timeout_ms.
+   */
+  if (head == tail && timeout_ms != 0)
+  {
+    fl_io_error_t err = io_uring_wait(data, timeout_ms);
+    if (err != FL_IO_E_NONE)
+      return err;
+    /*
+     * Refresh the CQ tail after waiting.
+     * The kernel may have published new CQEs.
+     */
+    tail = io_uring_smp_load_acquire(data->cq_ring.tail);
+  }
 
   unsigned int count = 0;
   /* Loop until ring buffer is empty or capacity reached */
-  while (head != *data->cq_ring.tail && count < capacity)
+  while (head != tail && count < capacity)
   {
     /* Get the entry */
     struct io_uring_cqe* cqe =
@@ -375,67 +418,56 @@ const struct fl_io_backend_vtable* fl_backend_io_uring(void)
 static fl_io_error_t io_uring_read_file(fl_io_context_t* ctx,
                                         fl_io_operation_t* op)
 {
-  io_uring_backend_data_t* backend_data =
+  io_uring_backend_data_t* data =
     (io_uring_backend_data_t*)ctx->backend_data;
 
   if (op->size > UINT32_MAX)
     return FL_IO_E_INVALID_ARGUMENT;
 
   io_uring_op_user_data_t* op_data =
-    (io_uring_op_user_data_t*)calloc(1, sizeof(*op_data));
+    calloc(1, sizeof(*op_data));
 
-  if (op_data == NULL)
+  if (!op_data)
     return FL_IO_E_UNKNOWN;
 
   op_data->op = op;
 
-  unsigned head =
-    io_uring_smp_load_acquire(backend_data->sq_ring.head);
-  unsigned tail = *backend_data->sq_ring.tail;
-  if (tail - head >= *backend_data->sq_ring.ring_entries)
+  struct io_uring_sqe sqe;
+  memset(&sqe, 0, sizeof(sqe));
+
+  sqe.opcode = IORING_OP_READ;
+  sqe.fd = (int)(intptr_t)op->handle;
+  sqe.addr = (uint64_t)(uintptr_t)op->buffer;
+  sqe.len = (uint32_t)op->size;
+  sqe.off = 0;
+  sqe.user_data = (uint64_t)(uintptr_t)op_data;
+
+  fl_io_error_t err = io_uring_queue_sqe(&data->sq_ring, &sqe);
+  if (err != FL_IO_E_NONE)
   {
     free(op_data);
-    return FL_IO_E_WOULD_BLOCK;
+    return err;
   }
-
-  unsigned index = tail & *backend_data->sq_ring.ring_mask;
-
-  struct io_uring_sqe* sqe = &backend_data->sq_ring.sqes[index];
-  memset(sqe, 0, sizeof(*sqe));
-
-  /* Fill in the parameters required for the read or write
-   * operation */
-  sqe->opcode = IORING_OP_READ;
-  sqe->fd = (int)(intptr_t)op->handle;
-  sqe->addr = (uint64_t)(uintptr_t)op->buffer;
-  sqe->len = op->size;
-  sqe->off = 0; // TODO: Support offset??
-  sqe->user_data = (uint64_t)(uintptr_t)op_data;
-
-  backend_data->sq_ring.array[index] = index;
-  tail++;
-
-  /* Update the tail */
-  io_uring_smp_store_release(backend_data->sq_ring.tail, tail);
 
   /*
-   * Tell the kernel we have submitted an event with the
-   * io_uring_enter() system call.
-   * */
-  int ret = io_uring_enter(backend_data->io_uring_fd, 1, 1,
-                           IORING_ENTER_GETEVENTS);
-  // int ret = io_uring_enter(backend_data->io_uring_fd, 1, 0,
-  // 0);
-  if (ret < 0)
+   * Firelink now owns the queued operation.
+   *
+   * flush_sq() errors must not cause op_data to be
+   * freed while the SQE remains published.
+   */
+  err = io_uring_flush_sq(data->io_uring_fd, &data->sq_ring);
+  if (err != FL_IO_E_NONE)
   {
-    int err = -ret;
-    // free(op_data); // NOTE: If io_uring_enter() fails, that
-    // does not necessarily mean the SQE has been discarded
-    return map_error(err);
-  }
-  else if (ret == 0)
-  {
-    // TODO: Handle pending sqes???
+    /*
+     * TODO:
+     * Track the pending operation and retry submission,
+     * or safely cancel it before reporting failure.
+     *
+     * Returning an error here is only safe if the
+     * API explicitly documents that the operation
+     * may still be pending.
+     */
+    return err;
   }
 
   return FL_IO_E_NONE;
@@ -509,14 +541,121 @@ static int io_uring_setup(unsigned entries,
   return (ret < 0) ? -errno : ret;
 }
 
-static int io_uring_enter(int ring_fd, unsigned int to_submit,
+static int io_uring_enter(unsigned int fd,
+                          unsigned int to_submit,
                           unsigned int min_complete,
                           unsigned int flags)
 {
-  int ret;
-  ret = syscall(__NR_io_uring_enter, ring_fd, to_submit,
-                min_complete, flags, NULL, 0);
-  return (ret < 0) ? -errno : ret;
+  return io_uring_enter_ext(fd, to_submit, min_complete, flags,
+                            NULL, 0);
+}
+
+static int io_uring_enter_ext(unsigned int fd,
+                              unsigned int to_submit,
+                              unsigned int min_complete,
+                              unsigned int flags,
+                              const void* arg, size_t argsz)
+{
+  int ret = syscall(__NR_io_uring_enter, fd, to_submit,
+                    min_complete, flags, arg, argsz);
+
+  if (ret < 0)
+    return -errno;
+
+  return ret;
+}
+
+static fl_io_error_t
+io_uring_queue_sqe(io_uring_sq_ring_t* sq_ring,
+                   const struct io_uring_sqe* sqe)
+{
+  unsigned head = io_uring_smp_load_acquire(sq_ring->head);
+  unsigned tail = *sq_ring->tail;
+
+  if (tail - head >= *sq_ring->ring_entries)
+    return FL_IO_E_WOULD_BLOCK;
+
+  unsigned index = tail & *sq_ring->ring_mask;
+
+  sq_ring->sqes[index] = *sqe;
+  sq_ring->array[index] = index;
+
+  io_uring_smp_store_release(sq_ring->tail, tail + 1);
+
+  return FL_IO_E_NONE;
+}
+
+static fl_io_error_t
+io_uring_flush_sq(int ring_fd, io_uring_sq_ring_t* sq_ring)
+{
+  unsigned head = io_uring_smp_load_acquire(sq_ring->head);
+  unsigned tail = *sq_ring->tail;
+  unsigned pending = tail - head;
+
+  if (pending == 0)
+    return FL_IO_E_NONE;
+
+  int ret = io_uring_enter(ring_fd, pending, 0, 0);
+
+  if (ret < 0)
+    return map_error(-ret);
+
+  return FL_IO_E_NONE;
+}
+
+static fl_io_error_t
+io_uring_wait_timeout(io_uring_backend_data_t* data,
+                      int timeout_ms)
+{
+  if (timeout_ms < 0)
+    return FL_IO_E_INVALID_ARGUMENT;
+
+  if (!(data->features & IORING_FEAT_EXT_ARG))
+    return FL_IO_E_NOT_SUPPORTED;
+
+  struct __kernel_timespec ts = {
+    .tv_sec = timeout_ms / 1000,
+    .tv_nsec = (timeout_ms % 1000) * 1000000LL};
+
+  struct io_uring_getevents_arg arg;
+  memset(&arg, 0, sizeof(arg));
+  arg.ts = (uint64_t)(uintptr_t)&ts;
+
+  int ret = io_uring_enter_ext(data->io_uring_fd, 0, 1,
+                               IORING_ENTER_GETEVENTS |
+                                 IORING_ENTER_EXT_ARG,
+                               &arg, sizeof(arg));
+  if (ret < 0)
+  {
+    int err = -ret;
+    if (err == ETIME)
+      return FL_IO_E_NONE;
+    return map_error(err);
+  }
+
+  return FL_IO_E_NONE;
+}
+
+static fl_io_error_t
+io_uring_wait(io_uring_backend_data_t* data, int timeout_ms)
+{
+  if (timeout_ms < -1)
+    return FL_IO_E_INVALID_ARGUMENT;
+
+  if (timeout_ms == 0)
+    return FL_IO_E_NONE;
+
+  if (timeout_ms > 0)
+    return io_uring_wait_timeout(data, timeout_ms);
+
+  // timeout_ms == -1: wait indefinitely.
+  int ret = io_uring_enter(data->io_uring_fd, 0, 1,
+                           IORING_ENTER_GETEVENTS);
+
+  if (ret < 0)
+    return map_error(-ret);
+
+  return FL_IO_E_NONE;
 }
 
 #endif
