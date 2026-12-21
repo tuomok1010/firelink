@@ -32,8 +32,6 @@ extern "C"
     fl_io_backend_t backend;
   };
 
-  fl_io_error_t map_error(int internal_error);
-
 #ifdef __cplusplus
 }
 #endif

@@ -1,5 +1,6 @@
 #ifdef _WIN32
 #include "iocp_core.h"
+#include "../../io_backend_error.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -7,6 +8,8 @@
 #include <Windows.h>
 #include <stdlib.h>
 #include <stdio.h>
+
+#define FL_STATUS_END_OF_FILE (0xC0000011UL)
 
 static fl_io_error_t iocp_init(fl_io_context_t* ctx);
 static fl_io_error_t iocp_submit(fl_io_context_t* ctx,
@@ -76,7 +79,7 @@ static fl_io_error_t iocp_init(fl_io_context_t* ctx)
   {
     DWORD err = GetLastError();
     free(data);
-    return map_error((int)err);
+    return map_win_sys_error(err);
   }
 
   ctx->backend_data = data;
@@ -84,7 +87,7 @@ static fl_io_error_t iocp_init(fl_io_context_t* ctx)
 }
 
 static fl_io_error_t iocp_submit(fl_io_context_t* ctx,
-                          fl_io_operation_t* op)
+                                 fl_io_operation_t* op)
 {
   fl_io_error_t res = 0;
   switch (op->type)
@@ -128,9 +131,9 @@ static fl_io_error_t iocp_submit(fl_io_context_t* ctx,
 }
 
 static fl_io_error_t iocp_poll(fl_io_context_t* ctx,
-                        fl_io_completion_t* completions,
-                        size_t capacity, int timeout_ms,
-                        int* n_completions)
+                               fl_io_completion_t* completions,
+                               size_t capacity, int timeout_ms,
+                               int* n_completions)
 {
   iocp_backend_data_t* data =
     (iocp_backend_data_t*)ctx->backend_data;
@@ -147,18 +150,43 @@ static fl_io_error_t iocp_poll(fl_io_context_t* ctx,
   {
     DWORD err = GetLastError();
     free(entries);
-    return map_error((int)err);
+
+    if (err == WAIT_TIMEOUT)
+    {
+      *n_completions = 0;
+      return FL_IO_E_NONE;
+    }
+
+    return map_win_sys_error(err);
   }
 
   for (unsigned int i = 0; i < removed; ++i)
   {
     LPOVERLAPPED ov = entries[i].lpOverlapped;
+    fprintf(
+      stderr, "IOCP completion: status=0x%08lX, bytes=%lu\n",
+      (unsigned long)ov->Internal,
+      (unsigned long)entries[i].dwNumberOfBytesTransferred);
+
     iocp_op_user_data_t* state = (iocp_op_user_data_t*)ov;
     completions[i].operation = state->op;
     completions[i].user_data = state->op->user_data;
-    completions[i].result = map_error((int)ov->Internal);
-    completions[i].bytes_transferred =
-      entries[i].dwNumberOfBytesTransferred;
+
+    if (state->op->type == FL_IO_OP_READ &&
+        ov->Internal == FL_STATUS_END_OF_FILE)
+    {
+      // EOF is a successful zero-byte read.
+      completions[i].result = FL_IO_E_NONE;
+      completions[i].bytes_transferred = 0;
+    }
+    else
+    {
+      completions[i].result =
+        map_win_ntstatus((int)ov->Internal);
+
+      completions[i].bytes_transferred =
+        entries[i].dwNumberOfBytesTransferred;
+    }
 
     free(state);
   }
@@ -169,7 +197,7 @@ static fl_io_error_t iocp_poll(fl_io_context_t* ctx,
 }
 
 static fl_io_error_t iocp_cancel(fl_io_context_t* ctx,
-                          fl_io_operation_t* op)
+                                 fl_io_operation_t* op)
 {
 
   return FL_IO_E_UNKNOWN;
@@ -177,7 +205,8 @@ static fl_io_error_t iocp_cancel(fl_io_context_t* ctx,
 
 static fl_io_error_t iocp_destroy(fl_io_context_t* ctx)
 {
-  iocp_backend_data_t* data = (iocp_backend_data_t*)ctx->backend_data;
+  iocp_backend_data_t* data =
+    (iocp_backend_data_t*)ctx->backend_data;
   CloseHandle(data->iocp_handle);
   free(ctx->backend_data);
   ctx->backend_data = NULL;
@@ -196,7 +225,7 @@ static fl_io_error_t iocp_associate(fl_io_context_t* ctx,
   if (res == NULL)
   {
     DWORD err = GetLastError();
-    return map_error((int)err);
+    return map_win_sys_error(err);
   }
 
   return FL_IO_E_NONE;
@@ -225,7 +254,7 @@ static fl_io_error_t iocp_read_file(fl_io_context_t* ctx,
     if (err != ERROR_IO_PENDING)
     {
       free(op_data);
-      return map_error((int)err);
+      return map_win_sys_error(err);
     }
   }
 

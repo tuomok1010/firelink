@@ -23,6 +23,7 @@ executable = "llvm-lib.exe"
 [target.windows.linker]
 libs = [
     "Ws2_32",
+    "ntdll",
     "fl_iocore"
 ]
 

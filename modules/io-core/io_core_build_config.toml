@@ -13,7 +13,8 @@ executable = "clang-cl"
 
 [target.windows.linker]
 libs = [
-    "Kernel32"
+    "Kernel32",
+    "ntdll"
 ]
 
 [target.windows.archiver]
