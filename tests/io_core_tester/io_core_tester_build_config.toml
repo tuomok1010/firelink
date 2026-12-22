@@ -37,7 +37,7 @@ obj_dir = "build/test/windows/debug/intermediate"
 
 [target.windows.profile.debug.compiler]
 flags = [
-    "/std:c++20",
+    "/std:c17",
     "/W4",
     "/clang:-Wextra",
     "/Zi",
@@ -65,7 +65,7 @@ obj_dir = "build/test/windows/release/intermediate"
 
 [target.windows.profile.release.compiler]
 flags = [
-    "/std:c++20",
+    "/std:c17",
     "/W4",
     "/clang:-Wextra",
     "/O2",
@@ -82,7 +82,7 @@ lib_dirs = [
 # Linux toolchain: General
 
 [target.linux.compiler]
-executable = "clang++"
+executable = "clang"
 
 [target.linux.archiver]
 executable = "ar"
@@ -102,7 +102,7 @@ obj_dir = "build/test/linux/debug/intermediate"
 
 [target.linux.profile.debug.compiler]
 flags = [
-    "-std=c++20",
+    "-std=c17",
     "-Wall",
     "-Wextra",
     "-fPIC",
@@ -126,7 +126,7 @@ obj_dir = "build/test/linux/release/intermediate"
 
 [target.linux.profile.release.compiler]
 flags = [
-    "-std=c++20",
+    "-std=c17",
     "-Wall",
     "-Wextra",
     "-fPIC",

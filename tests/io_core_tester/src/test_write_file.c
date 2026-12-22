@@ -62,13 +62,15 @@ static fl_io_backend_t backend = FL_IO_BACKEND_IO_URING;
 static FL_FileHandle GetFileHandle(const char* file)
 {
   fprintf(stdout, "Opening file %s\n", file);
-  FL_FileHandle h = open(file, O_RDONLY);
+  FL_FileHandle h =
+    open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
   if (h < 0)
   {
     int err = errno;
     fprintf(stderr, "open() error %d\n", err);
     return FL_INVALID_FILE_HANDLE;
   }
+
   return h;
 }
 
@@ -284,7 +286,7 @@ int test_write_file_multiple()
   {
     // Verify operation result
     fprintf(stderr,
-            "Completion %u: id=%d, result=%d, bytes=%d\n", i,
+            "Completion %u: id=%d, result=%d, bytes=%lu\n", i,
             *(int*)completed_ops[i].user_data,
             completed_ops[i].result,
             completed_ops[i].bytes_transferred);
