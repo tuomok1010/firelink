@@ -1,6 +1,7 @@
 #ifndef FL_IO_CORE_H
 #define FL_IO_CORE_H
 
+#include <stdint.h>
 #if defined(__linux__)
 #include <stddef.h> // For size_t type
 #endif
@@ -47,6 +48,7 @@ extern "C"
     void* handle;
     void* buffer;
     size_t size;
+    uint64_t offset;
     void* user_data;
   } fl_io_operation_t;
 

@@ -34,7 +34,7 @@ typedef int FL_FileHandle;
 
 #ifdef _WIN32
 static fl_io_backend_t backend = FL_IO_BACKEND_IOCP;
-FL_FileHandle GetFileHandle(const char* file)
+static FL_FileHandle GetFileHandle(const char* file)
 {
   fprintf(stdout, "Opening file %s\n", file);
   FL_FileHandle h = CreateFileA(
@@ -52,14 +52,14 @@ FL_FileHandle GetFileHandle(const char* file)
   return h;
 }
 
-void CloseFileHandle(FL_FileHandle handle)
+static void CloseFileHandle(FL_FileHandle handle)
 {
   CloseHandle(handle);
 }
 
 #elif defined(__linux__)
 static fl_io_backend_t backend = FL_IO_BACKEND_IO_URING;
-FL_FileHandle GetFileHandle(const char* file)
+static FL_FileHandle GetFileHandle(const char* file)
 {
   fprintf(stdout, "Opening file %s\n", file);
   FL_FileHandle h = open(file, O_RDONLY);
@@ -72,7 +72,7 @@ FL_FileHandle GetFileHandle(const char* file)
   return h;
 }
 
-void CloseFileHandle(FL_FileHandle handle)
+static void CloseFileHandle(FL_FileHandle handle)
 {
   close(handle);
 }
@@ -217,6 +217,10 @@ int test_read_file_multiple()
     ops[i].size = sizeof(buffers[i]);
     ops[i].user_data = (void*)&user_datas[i];
 
+    // Test offset with operation 1
+    if (i == 0)
+      ops[i].offset = 1;
+
     // Submit operation
     err = io_submit(ctx, &ops[i]);
     TEST_ASSERT(err == FL_IO_E_NONE);
@@ -269,8 +273,8 @@ int test_read_file_multiple()
 
     if (id == 1)
     {
-      TEST_ASSERT(completed_ops[i].bytes_transferred == 15);
-      TEST_ASSERT(memcmp(buffers[0], "Hello Firelink!", 15) ==
+      TEST_ASSERT(completed_ops[i].bytes_transferred == 14);
+      TEST_ASSERT(memcmp(buffers[0], "ello Firelink!", 15) ==
                   0);
     }
     else if (id == 2)
@@ -304,21 +308,4 @@ cleanup:
   if (ctx != NULL)
     io_destroy(ctx);
   return result;
-}
-
-int main(void)
-{
-  int failures = 0;
-
-  failures += test_read_file();
-  failures += test_read_file_multiple();
-
-  if (failures == 0)
-  {
-    printf("ALL TESTS PASSED!\n");
-    return 0;
-  }
-
-  printf("%d TEST(S) FAILED!\n", failures);
-  return 1;
 }
