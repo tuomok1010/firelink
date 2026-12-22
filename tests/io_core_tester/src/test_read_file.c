@@ -15,6 +15,7 @@ typedef HANDLE FL_FileHandle;
 #elif defined(__linux__)
 #include <fcntl.h>
 #include <unistd.h>
+#include <errno.h>
 
 typedef int FL_FileHandle;
 #define FL_INVALID_FILE_HANDLE (-1)

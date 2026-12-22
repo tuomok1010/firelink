@@ -13,6 +13,7 @@ extern "C"
   fl_io_error_t map_win_ntstatus(int internal_error);
   fl_io_error_t map_winsock_error(unsigned int internal_error);
 #elif defined(__linux__)
+  fl_io_error_t map_errno(unsigned int internal_error);
 #endif
 
 #ifdef __cplusplus

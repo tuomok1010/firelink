@@ -1,5 +1,6 @@
 #if defined(__linux__)
 #include "io_uring_core.h"
+#include "../../io_backend_error.h"
 
 #include <string.h>
 #include <stdlib.h>
@@ -163,7 +164,7 @@ static fl_io_error_t io_uring_init(fl_io_context_t* ctx)
   {
     int err = -data->io_uring_fd;
     free(data);
-    return map_error(err);
+    return map_errno(err);
   }
 
   // Save supported kernel features.
@@ -205,7 +206,7 @@ static fl_io_error_t io_uring_init(fl_io_context_t* ctx)
     int err = errno;
     close(data->io_uring_fd);
     free(data);
-    return map_error(err);
+    return map_errno(err);
   }
 
   if (p.features & IORING_FEAT_SINGLE_MMAP)
@@ -226,7 +227,7 @@ static fl_io_error_t io_uring_init(fl_io_context_t* ctx)
       munmap(sq_ptr, sring_size);
       close(data->io_uring_fd);
       free(data);
-      return map_error(err);
+      return map_errno(err);
     }
   }
 
@@ -255,7 +256,7 @@ static fl_io_error_t io_uring_init(fl_io_context_t* ctx)
     munmap(sq_ptr, sring_size);
     close(data->io_uring_fd);
     free(data);
-    return map_error(err);
+    return map_errno(err);
   }
 
   /* Save useful fields for later easy reference */
@@ -352,7 +353,7 @@ io_uring_poll(fl_io_context_t* ctx,
     int bytes_transferred = cqe->res;
     if (cqe->res < 0)
     {
-      err = map_error(-cqe->res);
+      err = map_errno(-cqe->res);
       bytes_transferred = 0;
     }
 
@@ -598,7 +599,7 @@ io_uring_flush_sq(int ring_fd, io_uring_sq_ring_t* sq_ring)
   int ret = io_uring_enter(ring_fd, pending, 0, 0);
 
   if (ret < 0)
-    return map_error(-ret);
+    return map_errno(-ret);
 
   return FL_IO_E_NONE;
 }
@@ -630,7 +631,7 @@ io_uring_wait_timeout(io_uring_backend_data_t* data,
     int err = -ret;
     if (err == ETIME)
       return FL_IO_E_NONE;
-    return map_error(err);
+    return map_errno(err);
   }
 
   return FL_IO_E_NONE;
@@ -653,7 +654,7 @@ io_uring_wait(io_uring_backend_data_t* data, int timeout_ms)
                            IORING_ENTER_GETEVENTS);
 
   if (ret < 0)
-    return map_error(-ret);
+    return map_errno(-ret);
 
   return FL_IO_E_NONE;
 }
