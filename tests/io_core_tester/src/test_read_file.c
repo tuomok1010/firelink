@@ -217,6 +217,10 @@ int test_read_file_multiple()
     ops[i].size = sizeof(buffers[i]);
     ops[i].user_data = (void*)&user_datas[i];
 
+    // Test offset with operation 1
+    if (i == 0)
+      ops[i].offset = 1;
+
     // Submit operation
     err = io_submit(ctx, &ops[i]);
     TEST_ASSERT(err == FL_IO_E_NONE);
@@ -269,8 +273,8 @@ int test_read_file_multiple()
 
     if (id == 1)
     {
-      TEST_ASSERT(completed_ops[i].bytes_transferred == 15);
-      TEST_ASSERT(memcmp(buffers[0], "Hello Firelink!", 15) ==
+      TEST_ASSERT(completed_ops[i].bytes_transferred == 14);
+      TEST_ASSERT(memcmp(buffers[0], "ello Firelink!", 15) ==
                   0);
     }
     else if (id == 2)

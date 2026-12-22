@@ -246,6 +246,8 @@ static fl_io_error_t iocp_read_file(fl_io_context_t* ctx,
     return FL_IO_E_UNKNOWN;
 
   op_data->op = op;
+  op_data->ov.Offset = (DWORD)(op->offset & 0xFFFFFFFFULL);
+  op_data->ov.OffsetHigh = (DWORD)(op->offset >> 32);
   BOOL res = ReadFile((HANDLE)op->handle, op->buffer, op->size,
                       NULL, &op_data->ov);
   if (res != TRUE)
