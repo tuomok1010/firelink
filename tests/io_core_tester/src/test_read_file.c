@@ -34,7 +34,7 @@ typedef int FL_FileHandle;
 
 #ifdef _WIN32
 static fl_io_backend_t backend = FL_IO_BACKEND_IOCP;
-FL_FileHandle GetFileHandle(const char* file)
+static FL_FileHandle GetFileHandle(const char* file)
 {
   fprintf(stdout, "Opening file %s\n", file);
   FL_FileHandle h = CreateFileA(
@@ -52,14 +52,14 @@ FL_FileHandle GetFileHandle(const char* file)
   return h;
 }
 
-void CloseFileHandle(FL_FileHandle handle)
+static void CloseFileHandle(FL_FileHandle handle)
 {
   CloseHandle(handle);
 }
 
 #elif defined(__linux__)
 static fl_io_backend_t backend = FL_IO_BACKEND_IO_URING;
-FL_FileHandle GetFileHandle(const char* file)
+static FL_FileHandle GetFileHandle(const char* file)
 {
   fprintf(stdout, "Opening file %s\n", file);
   FL_FileHandle h = open(file, O_RDONLY);
@@ -72,7 +72,7 @@ FL_FileHandle GetFileHandle(const char* file)
   return h;
 }
 
-void CloseFileHandle(FL_FileHandle handle)
+static void CloseFileHandle(FL_FileHandle handle)
 {
   close(handle);
 }
@@ -308,21 +308,4 @@ cleanup:
   if (ctx != NULL)
     io_destroy(ctx);
   return result;
-}
-
-int main(void)
-{
-  int failures = 0;
-
-  failures += test_read_file();
-  failures += test_read_file_multiple();
-
-  if (failures == 0)
-  {
-    printf("ALL TESTS PASSED!\n");
-    return 0;
-  }
-
-  printf("%d TEST(S) FAILED!\n", failures);
-  return 1;
 }

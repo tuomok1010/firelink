@@ -266,7 +266,28 @@ static fl_io_error_t iocp_read_file(fl_io_context_t* ctx,
 static fl_io_error_t iocp_write_file(fl_io_context_t* ctx,
                                      fl_io_operation_t* op)
 {
-  return FL_IO_E_UNKNOWN;
+  iocp_op_user_data_t* op_data =
+    (iocp_op_user_data_t*)calloc(1, sizeof(*op_data));
+
+  if (op_data == NULL)
+    return FL_IO_E_UNKNOWN;
+
+  op_data->op = op;
+  op_data->ov.Offset = (DWORD)(op->offset & 0xFFFFFFFFULL);
+  op_data->ov.OffsetHigh = (DWORD)(op->offset >> 32);
+  BOOL res = WriteFile((HANDLE)op->handle, op->buffer, op->size,
+                       NULL, &op_data->ov);
+  if (res != TRUE)
+  {
+    DWORD err = GetLastError();
+    if (err != ERROR_IO_PENDING)
+    {
+      free(op_data);
+      return map_win_sys_error(err);
+    }
+  }
+
+  return FL_IO_E_NONE;
 }
 static fl_io_error_t iocp_accept(fl_io_context_t* ctx,
                                  fl_io_operation_t* op)
