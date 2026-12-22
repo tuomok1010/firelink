@@ -440,7 +440,7 @@ static fl_io_error_t io_uring_read_file(fl_io_context_t* ctx,
   sqe.fd = (int)(intptr_t)op->handle;
   sqe.addr = (uint64_t)(uintptr_t)op->buffer;
   sqe.len = (uint32_t)op->size;
-  sqe.off = 0;
+  sqe.off = op->offset;
   sqe.user_data = (uint64_t)(uintptr_t)op_data;
 
   fl_io_error_t err = io_uring_queue_sqe(&data->sq_ring, &sqe);
@@ -477,7 +477,59 @@ static fl_io_error_t io_uring_read_file(fl_io_context_t* ctx,
 static fl_io_error_t io_uring_write_file(fl_io_context_t* ctx,
                                          fl_io_operation_t* op)
 {
-  return FL_IO_E_UNKNOWN;
+  io_uring_backend_data_t* data =
+    (io_uring_backend_data_t*)ctx->backend_data;
+
+  if (op->size > UINT32_MAX)
+    return FL_IO_E_INVALID_ARGUMENT;
+
+  io_uring_op_user_data_t* op_data =
+    calloc(1, sizeof(*op_data));
+
+  if (!op_data)
+    return FL_IO_E_UNKNOWN;
+
+  op_data->op = op;
+
+  struct io_uring_sqe sqe;
+  memset(&sqe, 0, sizeof(sqe));
+
+  sqe.opcode = IORING_OP_WRITE;
+  sqe.fd = (int)(intptr_t)op->handle;
+  sqe.addr = (uint64_t)(uintptr_t)op->buffer;
+  sqe.len = (uint32_t)op->size;
+  sqe.off = op->offset;
+  sqe.user_data = (uint64_t)(uintptr_t)op_data;
+
+  fl_io_error_t err = io_uring_queue_sqe(&data->sq_ring, &sqe);
+  if (err != FL_IO_E_NONE)
+  {
+    free(op_data);
+    return err;
+  }
+
+  /*
+   * Firelink now owns the queued operation.
+   *
+   * flush_sq() errors must not cause op_data to be
+   * freed while the SQE remains published.
+   */
+  err = io_uring_flush_sq(data->io_uring_fd, &data->sq_ring);
+  if (err != FL_IO_E_NONE)
+  {
+    /*
+     * TODO:
+     * Track the pending operation and retry submission,
+     * or safely cancel it before reporting failure.
+     *
+     * Returning an error here is only safe if the
+     * API explicitly documents that the operation
+     * may still be pending.
+     */
+    return err;
+  }
+
+  return FL_IO_E_NONE;
 }
 static fl_io_error_t io_uring_accept(fl_io_context_t* ctx,
                                      fl_io_operation_t* op)
