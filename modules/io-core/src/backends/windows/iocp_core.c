@@ -46,6 +46,11 @@ static fl_io_error_t iocp_disconnect(fl_io_context_t* ctx,
 static fl_io_error_t iocp_timeout(fl_io_context_t* ctx,
                                   fl_io_operation_t* op);
 
+/* IOCP helpers */
+static void
+iocp_process_completion(const OVERLAPPED_ENTRY* entry,
+                        fl_io_completion_t* completion);
+
 typedef struct
 {
   HANDLE iocp_handle;
@@ -65,7 +70,7 @@ static const struct fl_io_backend_vtable iocp_vtable = {
   .destroy = iocp_destroy,
   .associate = iocp_associate};
 
-static fl_io_error_t iocp_init(fl_io_context_t* ctx)
+static fl_io_error_t iocp_init(fl_io_context_t* ctx) // TODO: Get extended socket functions!!!
 {
   iocp_backend_data_t* data =
     (iocp_backend_data_t*)calloc(1, sizeof(*data));
@@ -162,38 +167,59 @@ static fl_io_error_t iocp_poll(fl_io_context_t* ctx,
 
   for (unsigned int i = 0; i < removed; ++i)
   {
-    LPOVERLAPPED ov = entries[i].lpOverlapped;
-    fprintf(
-      stderr, "IOCP completion: status=0x%08lX, bytes=%lu\n",
-      (unsigned long)ov->Internal,
-      (unsigned long)entries[i].dwNumberOfBytesTransferred);
-
-    iocp_op_user_data_t* state = (iocp_op_user_data_t*)ov;
-    completions[i].operation = state->op;
-    completions[i].user_data = state->op->user_data;
-
-    if (state->op->type == FL_IO_OP_READ &&
-        ov->Internal == FL_STATUS_END_OF_FILE)
-    {
-      // EOF is a successful zero-byte read.
-      completions[i].result = FL_IO_E_NONE;
-      completions[i].bytes_transferred = 0;
-    }
-    else
-    {
-      completions[i].result =
-        map_win_ntstatus((int)ov->Internal);
-
-      completions[i].bytes_transferred =
-        entries[i].dwNumberOfBytesTransferred;
-    }
-
-    free(state);
+    iocp_process_completion(&entries[i], &completions[i]);
   }
 
   *n_completions = (int)removed;
   free(entries);
   return FL_IO_E_NONE;
+}
+
+static void
+iocp_process_completion(const OVERLAPPED_ENTRY* entry,
+                        fl_io_completion_t* completion)
+{
+  LPOVERLAPPED ov = entry->lpOverlapped;
+  fprintf(stderr,
+          "IOCP completion: status=0x%08lX, bytes=%lu\n",
+          (unsigned long)ov->Internal,
+          (unsigned long)entry->dwNumberOfBytesTransferred);
+
+  iocp_op_user_data_t* op_user_data = (iocp_op_user_data_t*)ov;
+  completion->operation = op_user_data->op;
+  completion->user_data = op_user_data->op->user_data;
+
+  switch (op_user_data->op->type)
+  {
+    case FL_IO_OP_READ:
+    {
+      if (ov->Internal == FL_STATUS_END_OF_FILE)
+      {
+        // EOF is a successful zero-byte read.
+        completion->result = FL_IO_E_NONE;
+        completion->data.transfer.bytes_transferred = 0;
+      }
+      else
+      {
+        completion->result =
+          map_win_ntstatus((int)ov->Internal);
+
+        completion->data.transfer.bytes_transferred =
+          entry->dwNumberOfBytesTransferred;
+      }
+    }
+    break;
+
+    case FL_IO_OP_WRITE:
+    {
+      completion->result = map_win_ntstatus((int)ov->Internal);
+      completion->data.transfer.bytes_transferred =
+        entry->dwNumberOfBytesTransferred;
+    }
+    break;
+  }
+
+  free(op_user_data);
 }
 
 static fl_io_error_t iocp_cancel(fl_io_context_t* ctx,

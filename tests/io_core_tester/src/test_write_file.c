@@ -161,7 +161,7 @@ int test_write_file()
   TEST_ASSERT(completed_count == 1);
   TEST_ASSERT(completed_ops[0].operation == &op);
   TEST_ASSERT(completed_ops[0].result == FL_IO_E_NONE);
-  TEST_ASSERT(completed_ops[0].bytes_transferred ==
+  TEST_ASSERT(completed_ops[0].data.transfer.bytes_transferred ==
               strlen(data_str));
   TEST_ASSERT(*(int*)completed_ops[0].user_data ==
               user_data_test);
@@ -286,10 +286,10 @@ int test_write_file_multiple()
   {
     // Verify operation result
     fprintf(stderr,
-            "Completion %u: id=%d, result=%d, bytes=%lu\n", i,
+            "Completion %u: id=%d, result=%d, bytes=%u\n", i,
             *(int*)completed_ops[i].user_data,
             completed_ops[i].result,
-            completed_ops[i].bytes_transferred);
+            completed_ops[i].data.transfer.bytes_transferred);
 
     TEST_ASSERT(completed_ops[i].result == FL_IO_E_NONE);
 
@@ -304,7 +304,7 @@ int test_write_file_multiple()
     TEST_ASSERT(completed_ops[i].operation == &ops[id - 1]);
 
     // Verify bytes transferred
-    TEST_ASSERT(completed_ops[i].bytes_transferred ==
+    TEST_ASSERT(completed_ops[i].data.transfer.bytes_transferred ==
                 strlen(buffers[id - 1]));
 
     // Close handle
@@ -397,7 +397,7 @@ int test_write_file_offset()
   TEST_ASSERT(completed_count == 1);
   TEST_ASSERT(completed_ops[0].operation == &op);
   TEST_ASSERT(completed_ops[0].result == FL_IO_E_NONE);
-  TEST_ASSERT(completed_ops[0].bytes_transferred ==
+  TEST_ASSERT(completed_ops[0].data.transfer.bytes_transferred ==
               strlen(data_str));
   TEST_ASSERT(*(int*)completed_ops[0].user_data == user_data);
 
@@ -425,7 +425,7 @@ int test_write_file_offset()
   TEST_ASSERT(completed_count == 1);
   TEST_ASSERT(completed_ops[1].operation == &op2);
   TEST_ASSERT(completed_ops[1].result == FL_IO_E_NONE);
-  TEST_ASSERT(completed_ops[1].bytes_transferred ==
+  TEST_ASSERT(completed_ops[1].data.transfer.bytes_transferred ==
               strlen(data_offset));
   TEST_ASSERT(*(int*)completed_ops[1].user_data ==
               user_data_offset);

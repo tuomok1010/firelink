@@ -56,8 +56,22 @@ extern "C"
   {
     fl_io_operation_t* operation;
     void* user_data;
-    int result;
-    size_t bytes_transferred;
+    fl_io_error_t result;
+
+    union
+    {
+      struct
+      {
+        size_t bytes_transferred;
+      } transfer;
+
+      struct
+      {
+        void* socket;
+      } accept;
+
+    } data;
+    
   } fl_io_completion_t;
 
   /* Lifecycle */
@@ -66,17 +80,22 @@ extern "C"
   fl_io_error_t io_destroy(fl_io_context_t* ctx);
 
   /* Operations */
-  fl_io_error_t io_submit(fl_io_context_t* ctx, fl_io_operation_t* op);
+  fl_io_error_t io_submit(fl_io_context_t* ctx,
+                          fl_io_operation_t* op);
 
   /* Completions */
-  fl_io_error_t io_poll(fl_io_context_t* ctx, fl_io_completion_t* completions,
-			size_t capacity, int timeout_ms, int* n_completions);
+  fl_io_error_t io_poll(fl_io_context_t* ctx,
+                        fl_io_completion_t* completions,
+                        size_t capacity, int timeout_ms,
+                        int* n_completions);
 
   /* Cancellation */
-  fl_io_error_t io_cancel(fl_io_context_t* ctx, fl_io_operation_t* op);
+  fl_io_error_t io_cancel(fl_io_context_t* ctx,
+                          fl_io_operation_t* op);
 
   /* Auxiliary */
-  fl_io_error_t io_associate(fl_io_context_t* ctx, void* handle);
+  fl_io_error_t io_associate(fl_io_context_t* ctx,
+                             void* handle);
 
 #ifdef __cplusplus
 }
