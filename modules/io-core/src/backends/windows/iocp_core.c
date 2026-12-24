@@ -1,5 +1,3 @@
-#include <stdint.h>
-#include <ws2ipdef.h>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -72,6 +70,10 @@ static fl_io_error_t iocp_process_accept_addresses(
   char* peer_addr_str, size_t peer_addr_str_len,
   uint16_t* local_port, uint16_t* peer_port,
   char* accept_addrs_buffer);
+static fl_io_error_t
+iocp_address_to_native(const fl_socket_address_t* src,
+                       struct sockaddr_storage* dst,
+                       socklen_t* dst_len);
 
 // Extented socket functions
 static LPFN_ACCEPTEX lpfn_accept_ex;
@@ -97,6 +99,11 @@ typedef struct
       char address_buffer[FIRELINK_ACCEPT_LOCAL_ADDR_LEN +
                           FIRELINK_ACCEPT_REMOTE_ADDR_LEN];
     } accept;
+
+    struct
+    {
+      struct sockaddr_storage dst;
+    } connect;
 
   } data;
 } iocp_op_data_t;
@@ -328,6 +335,12 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
     }
     break;
 
+    case FL_IO_OP_CONNECT:
+    {
+      // TODO: continue
+    }
+    break;
+
     default:
       break;
   }
@@ -391,10 +404,11 @@ static fl_io_error_t iocp_read_file(fl_io_context_t* ctx,
     return FL_IO_E_UNKNOWN;
 
   op_data->op = op;
-  op_data->ov.Offset = (DWORD)(op->offset & 0xFFFFFFFFULL);
-  op_data->ov.OffsetHigh = (DWORD)(op->offset >> 32);
-  BOOL res = ReadFile((HANDLE)op->handle, op->buffer, op->size,
-                      NULL, &op_data->ov);
+  op_data->ov.Offset =
+    (DWORD)(op->data.file.offset & 0xFFFFFFFFULL);
+  op_data->ov.OffsetHigh = (DWORD)(op->data.file.offset >> 32);
+  BOOL res = ReadFile((HANDLE)op->handle, op->data.file.buffer,
+                      op->data.file.size, NULL, &op_data->ov);
   if (res != TRUE)
   {
     DWORD err = GetLastError();
@@ -418,10 +432,11 @@ static fl_io_error_t iocp_write_file(fl_io_context_t* ctx,
     return FL_IO_E_UNKNOWN;
 
   op_data->op = op;
-  op_data->ov.Offset = (DWORD)(op->offset & 0xFFFFFFFFULL);
-  op_data->ov.OffsetHigh = (DWORD)(op->offset >> 32);
-  BOOL res = WriteFile((HANDLE)op->handle, op->buffer, op->size,
-                       NULL, &op_data->ov);
+  op_data->ov.Offset =
+    (DWORD)(op->data.file.offset & 0xFFFFFFFFULL);
+  op_data->ov.OffsetHigh = (DWORD)(op->data.file.offset >> 32);
+  BOOL res = WriteFile((HANDLE)op->handle, op->data.file.buffer,
+                       op->data.file.size, NULL, &op_data->ov);
   if (res != TRUE)
   {
     DWORD err = GetLastError();
@@ -504,7 +519,44 @@ static fl_io_error_t iocp_accept(fl_io_context_t* ctx,
 static fl_io_error_t iocp_connect(fl_io_context_t* ctx,
                                   fl_io_operation_t* op)
 {
-  return FL_IO_E_UNKNOWN;
+  iocp_op_data_t* op_data =
+    (iocp_op_data_t*)calloc(1, sizeof(*op_data));
+
+  if (op_data == NULL)
+    return FL_IO_E_UNKNOWN;
+
+  op_data->op = op;
+
+  socklen_t sock_len = sizeof(struct sockaddr_storage);
+  fl_io_error_t err = iocp_address_to_native(
+    &op->data.connect.address, &op_data->data.connect.dst,
+    &sock_len);
+  if (err != FL_IO_E_NONE)
+  {
+    free(op_data);
+    return err;
+  }
+
+  SOCKET s = (SOCKET)(uintptr_t)op->handle;
+  
+  /*
+    ConnectEx requires a bound socket. Right now firelink
+    assumes the socket is bound! TODO: Handle differently?
+  */
+
+  if (lpfn_connect_ex(
+        s, (struct sockaddr*)&op_data->data.connect.dst,
+        sock_len, NULL, 0, NULL, &op_data->ov) != TRUE)
+  {
+    int error = WSAGetLastError();
+    if (error != ERROR_IO_PENDING)
+    {
+      free(op_data);
+      return map_winsock_error(error);
+    }
+  }
+
+  return FL_IO_E_NONE;
 }
 
 static fl_io_error_t iocp_send(fl_io_context_t* ctx,
@@ -742,6 +794,41 @@ static fl_io_error_t iocp_process_accept_addresses(
   }
 
   return FL_IO_E_NONE;
+}
+
+static fl_io_error_t
+iocp_address_to_native(const fl_socket_address_t* src,
+                       struct sockaddr_storage* dst,
+                       socklen_t* dst_len)
+{
+  memset(dst, 0, sizeof(*dst));
+
+  switch (src->family)
+  {
+    case FL_IO_AF_INET:
+    {
+      struct sockaddr_in* addr = (struct sockaddr_in*)dst;
+
+      addr->sin_family = AF_INET;
+      addr->sin_port = htons(src->port);
+      memcpy(&addr->sin_addr, src->ip.ipv4, 4);
+      *dst_len = sizeof(*addr);
+      return FL_IO_E_NONE;
+    }
+
+    case FL_IO_AF_INET6:
+    {
+      struct sockaddr_in6* addr = (struct sockaddr_in6*)dst;
+      addr->sin6_family = AF_INET6;
+      addr->sin6_port = htons(src->port);
+      memcpy(&addr->sin6_addr, src->ip.ipv6, 16);
+      *dst_len = sizeof(*addr);
+      return FL_IO_E_NONE;
+    }
+
+    default:
+      return FL_IO_E_ADDRESS_FAMILY_NOT_SUPPORTED;
+  }
 }
 
 #endif

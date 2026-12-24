@@ -42,14 +42,62 @@ extern "C"
     FL_IO_OP_TIMEOUT
   } fl_io_op_type_t;
 
+  typedef enum
+  {
+    FL_IO_AF_INET,
+    FL_IO_AF_INET6
+  } fl_address_family_t;
+
+  typedef struct
+  {
+    fl_address_family_t family;
+    uint16_t port;
+
+    union
+    {
+      uint8_t ipv4[4];
+      uint8_t ipv6[16];
+    } ip;
+
+  } fl_socket_address_t;
+
   typedef struct
   {
     fl_io_op_type_t type;
     void* handle;
-    void* buffer;
-    size_t size;
-    uint64_t offset;
     void* user_data;
+
+    union
+    {
+      struct
+      {
+        void* buffer;
+        size_t size;
+        uint64_t offset;
+      } file;
+
+      struct
+      {
+        void* buffer;
+        size_t size;
+      } stream;
+
+      struct
+      {
+        void* buffer;
+        size_t size;
+        fl_socket_address_t address;
+      } datagram;
+
+      struct
+      {
+        fl_socket_address_t address;
+      } connect;
+
+      // TODO: union for accept?
+
+    } data;
+
   } fl_io_operation_t;
 
   typedef struct
@@ -71,7 +119,7 @@ extern "C"
       } accept;
 
     } data;
-    
+
   } fl_io_completion_t;
 
   /* Lifecycle */
