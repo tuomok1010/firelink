@@ -295,7 +295,7 @@ int test_read_file_multiple()
   for (unsigned int i = 0; i < 3; ++i)
     TEST_ASSERT(seen[i] != false);
 
-  // Assign 0 (Success) ro return value
+  // Assign 0 (Success) to return value
   result = 0;
 
 cleanup:
