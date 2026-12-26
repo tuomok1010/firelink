@@ -122,8 +122,8 @@ int test_read_file()
   memset(&op, 0, sizeof(op));
   op.type = FL_IO_OP_READ;
   op.handle = (void*)(uintptr_t)h_file_1;
-  op.buffer = buffer;
-  op.size = sizeof(buffer);
+  op.data.file.buffer = buffer;
+  op.data.file.size = sizeof(buffer);
   op.user_data = (void*)&user_data_test;
 
   // Submit operation
@@ -213,13 +213,13 @@ int test_read_file_multiple()
     // Fill operation data
     ops[i].type = FL_IO_OP_READ;
     ops[i].handle = (void*)(uintptr_t)h_files[i];
-    ops[i].buffer = buffers[i];
-    ops[i].size = sizeof(buffers[i]);
+    ops[i].data.file.buffer = buffers[i];
+    ops[i].data.file.size = sizeof(buffers[i]);
     ops[i].user_data = (void*)&user_datas[i];
 
     // Test offset with operation 1
     if (i == 0)
-      ops[i].offset = 1;
+      ops[i].data.file.offset = 1;
 
     // Submit operation
     err = io_submit(ctx, &ops[i]);

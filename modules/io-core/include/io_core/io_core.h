@@ -94,7 +94,7 @@ extern "C"
         fl_socket_address_t address;
       } connect;
 
-      // TODO: union for accept?
+      // TODO: union for accept? for example for data transfer buffer + size on accept??
 
     } data;
 

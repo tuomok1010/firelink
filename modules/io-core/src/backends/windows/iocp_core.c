@@ -249,11 +249,11 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
           (unsigned long)ov->Internal,
           (unsigned long)entry->dwNumberOfBytesTransferred);
 
-  iocp_op_data_t* op_user_data = (iocp_op_data_t*)ov;
-  completion->operation = op_user_data->op;
-  completion->user_data = op_user_data->op->user_data;
+  iocp_op_data_t* op_data = (iocp_op_data_t*)ov;
+  completion->operation = op_data->op;
+  completion->user_data = op_data->op->user_data;
 
-  switch (op_user_data->op->type)
+  switch (op_data->op->type)
   {
     case FL_IO_OP_READ:
     {
@@ -282,12 +282,12 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
     }
     break;
 
+    // TODO: Support data transfer during accept???
     case FL_IO_OP_ACCEPT:
     {
       SOCKET listening_socket =
-        (SOCKET)(uintptr_t)op_user_data->op->handle;
-      SOCKET accept_socket =
-        op_user_data->data.accept.accept_socket;
+        (SOCKET)(uintptr_t)op_data->op->handle;
+      SOCKET accept_socket = op_data->data.accept.accept_socket;
 
       completion->result = map_win_ntstatus((int)ov->Internal);
       if (completion->result != FL_IO_E_NONE)
@@ -319,7 +319,7 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
       completion->result = iocp_process_accept_addresses(
         local_addr_str, INET6_ADDRSTRLEN, peer_addr_str,
         INET6_ADDRSTRLEN, &local_port, &peer_port,
-        op_user_data->data.accept.address_buffer);
+        op_data->data.accept.address_buffer);
       if (completion->result != FL_IO_E_NONE)
       {
         closesocket(accept_socket);
@@ -335,9 +335,59 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
     }
     break;
 
+    // TODO: Support data transfer during connect???
     case FL_IO_OP_CONNECT:
     {
-      // TODO: continue
+      SOCKET connecting_socket =
+        (SOCKET)(uintptr_t)op_data->op->handle;
+
+      completion->result = map_win_ntstatus((int)ov->Internal);
+      if (completion->result != FL_IO_E_NONE)
+      {
+        break;
+      }
+
+      // Update context
+      if (setsockopt(connecting_socket, SOL_SOCKET,
+                     SO_UPDATE_CONNECT_CONTEXT, NULL,
+                     0) == SOCKET_ERROR)
+      {
+        completion->result =
+          map_winsock_error(WSAGetLastError());
+        break;
+      }
+
+      char dst_addr_str[INET6_ADDRSTRLEN];
+      memset(dst_addr_str, 0, INET6_ADDRSTRLEN);
+      uint16_t port = 0;
+
+      if (op_data->data.connect.dst.ss_family == AF_INET)
+      {
+        inet_ntop(
+          AF_INET,
+          &((struct sockaddr_in*)&op_data->data.connect.dst)
+             ->sin_addr,
+          dst_addr_str, INET6_ADDRSTRLEN);
+
+        port = ntohs(
+          ((struct sockaddr_in*)&op_data->data.connect.dst)
+            ->sin_port);
+      }
+      else if (op_data->data.connect.dst.ss_family == AF_INET6)
+      {
+        inet_ntop(
+          AF_INET6,
+          &((struct sockaddr_in6*)&op_data->data.connect.dst)
+             ->sin6_addr,
+          dst_addr_str, INET6_ADDRSTRLEN);
+
+        port = ntohs(
+          ((struct sockaddr_in6*)&op_data->data.connect.dst)
+            ->sin6_port);
+      }
+
+      fprintf(stdout, "Connected to %s:%d\n", dst_addr_str,
+              port);
     }
     break;
 
@@ -345,7 +395,7 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
       break;
   }
 
-  free(op_user_data);
+  free(op_data);
 }
 
 static fl_io_error_t iocp_cancel(fl_io_context_t* ctx,
@@ -538,7 +588,7 @@ static fl_io_error_t iocp_connect(fl_io_context_t* ctx,
   }
 
   SOCKET s = (SOCKET)(uintptr_t)op->handle;
-  
+
   /*
     ConnectEx requires a bound socket. Right now firelink
     assumes the socket is bound! TODO: Handle differently?

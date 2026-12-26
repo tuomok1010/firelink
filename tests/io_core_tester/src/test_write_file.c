@@ -143,8 +143,8 @@ int test_write_file()
   memset(&op, 0, sizeof(op));
   op.type = FL_IO_OP_WRITE;
   op.handle = (void*)(uintptr_t)h_file_1;
-  op.buffer = (void*)data_str;
-  op.size = strlen(data_str);
+  op.data.file.buffer = (void*)data_str;
+  op.data.file.size = strlen(data_str);
   op.user_data = (void*)&user_data_test;
 
   // Submit operation
@@ -249,8 +249,8 @@ int test_write_file_multiple()
     // Fill operation data
     ops[i].type = FL_IO_OP_WRITE;
     ops[i].handle = (void*)(uintptr_t)h_files[i];
-    ops[i].buffer = buffers[i];
-    ops[i].size = strlen(buffers[i]);
+    ops[i].data.file.buffer = buffers[i];
+    ops[i].data.file.size = strlen(buffers[i]);
     ops[i].user_data = (void*)&user_datas[i];
 
     // Submit operation
@@ -379,8 +379,8 @@ int test_write_file_offset()
   memset(&op, 0, sizeof(op));
   op.type = FL_IO_OP_WRITE;
   op.handle = (void*)(uintptr_t)h_file_1;
-  op.buffer = (void*)data_str;
-  op.size = strlen(data_str);
+  op.data.file.buffer = (void*)data_str;
+  op.data.file.size = strlen(data_str);
   op.user_data = (void*)&user_data;
 
   // Submit data
@@ -406,9 +406,9 @@ int test_write_file_offset()
   memset(&op2, 0, sizeof(op2));
   op2.type = FL_IO_OP_WRITE;
   op2.handle = (void*)(uintptr_t)h_file_1;
-  op2.buffer = (void*)data_offset;
-  op2.size = strlen(data_offset);
-  op2.offset = strlen(data_str);
+  op2.data.file.buffer = (void*)data_offset;
+  op2.data.file.size = strlen(data_offset);
+  op2.data.file.offset = strlen(data_str);
   op2.user_data = (void*)&user_data_offset;
 
   // Submit offset data
