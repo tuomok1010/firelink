@@ -25,9 +25,11 @@ typedef SOCKET FL_Socket;
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
 
-typedef int FL_FileHandle;
-#define FL_INVALID_FILE_HANDLE (-1)
+typedef int FL_Socket;
+#define FL_INVALID_SOCKET (-1)
 #endif
 
 #define TEST_ASSERT(condition)                                 \
@@ -112,22 +114,69 @@ static void CloseSocket(FL_Socket s)
 
 #elif defined(__linux__)
 static fl_io_backend_t backend = FL_IO_BACKEND_IO_URING;
-static FL_FileHandle GetFileHandle(const char* file)
+static FL_Socket OpenListeningSocket()
 {
-  fprintf(stdout, "Opening file %s\n", file);
-  FL_FileHandle h = open(file, O_RDONLY);
-  if (h < 0)
+  int s = socket(AF_INET, SOCK_STREAM, 0);
+  if (s == -1)
   {
     int err = errno;
-    fprintf(stderr, "open() error %d\n", err);
-    return FL_INVALID_FILE_HANDLE;
+    fprintf(stderr, "socket error %d\n", err);
+    return FL_INVALID_SOCKET;
   }
-  return h;
+
+  struct sockaddr_in addr;
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(LISTENING_PORT);
+  addr.sin_addr.s_addr = htonl(INADDR_ANY);
+
+  if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) != 0)
+  {
+    int err = errno;
+    fprintf(stderr, "bind() error %d\n", err);
+    close(s);
+    return FL_INVALID_SOCKET;
+  }
+
+  if (listen(s, 5) != 0)
+  {
+    int err = errno;
+    fprintf(stderr, "listen() error %d\n", err);
+    close(s);
+    return FL_INVALID_SOCKET;
+  }
+
+  return s;
 }
 
-static void CloseFileHandle(FL_FileHandle handle)
+static FL_Socket OpenConnectingSocket()
 {
-  close(handle);
+  int s = socket(AF_INET, SOCK_STREAM, 0);
+  if (s == -1)
+  {
+    int err = errno;
+    fprintf(stderr, "socket error %d\n", err);
+    return FL_INVALID_SOCKET;
+  }
+
+  struct sockaddr_in addr;
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(CONNECTING_PORT);
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+  if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) != 0)
+  {
+    int err = errno;
+    fprintf(stderr, "bind() error %d\n", err);
+    close(s);
+    return FL_INVALID_SOCKET;
+  }
+
+  return s;
+}
+
+static void CloseSocket(FL_Socket s)
+{
+  close(s);
 }
 #endif
 

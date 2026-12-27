@@ -11,6 +11,8 @@
 #include <unistd.h>
 #include <stdatomic.h>
 #include <linux/io_uring.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
 
 /*io_uring*/
 #define QUEUE_DEPTH 64
@@ -64,7 +66,25 @@ typedef struct
 typedef struct
 {
   fl_io_operation_t* op;
-} io_uring_op_user_data_t;
+
+  union
+  {
+    struct
+    {
+      int accept_socket;
+      struct sockaddr_storage addr;
+      socklen_t addr_len;
+    } accept;
+
+    struct
+    {
+      struct sockaddr_storage addr;
+      socklen_t addr_len;
+    } connect;
+
+  } data;
+
+} io_uring_op_data_t;
 
 /*
 These are the public API functions for the vtable
@@ -110,6 +130,10 @@ static fl_io_error_t io_uring_timeout(fl_io_context_t* ctx,
 /*
   Helpers for working with io_uring
  */
+static void
+io_uring_process_completion(const struct io_uring_cqe* cqe,
+                            fl_io_completion_t* completion);
+
 static int io_uring_setup(unsigned entries,
                           struct io_uring_params* p);
 
@@ -137,6 +161,11 @@ io_uring_wait_timeout(io_uring_backend_data_t* data,
 
 static fl_io_error_t
 io_uring_wait(io_uring_backend_data_t* data, int timeout_ms);
+
+static fl_io_error_t
+io_uring__address_to_native(const fl_socket_address_t* src,
+                            struct sockaddr_storage* dst,
+                            socklen_t* dst_len);
 
 static const struct fl_io_backend_vtable io_uring_vtable = {
   .init = io_uring_init,
@@ -349,22 +378,8 @@ io_uring_poll(fl_io_context_t* ctx,
     struct io_uring_cqe* cqe =
       &data->cq_ring.cqes[head & (*data->cq_ring.ring_mask)];
 
-    fl_io_error_t err = FL_IO_E_NONE;
-    int bytes_transferred = cqe->res;
-    if (cqe->res < 0)
-    {
-      err = map_errno(-cqe->res);
-      bytes_transferred = 0;
-    }
+    io_uring_process_completion(cqe, &completions[count]);
 
-    io_uring_op_user_data_t* op_data =
-      (io_uring_op_user_data_t*)cqe->user_data;
-    completions[count].operation = op_data->op;
-    completions[count].user_data = op_data->op->user_data;
-    completions[count].result = err;
-    completions[count].bytes_transferred = bytes_transferred;
-
-    free(op_data);
     ++count;
     ++head;
   }
@@ -375,6 +390,61 @@ io_uring_poll(fl_io_context_t* ctx,
 
   *n_completions = count;
   return FL_IO_E_NONE;
+}
+
+static void
+io_uring_process_completion(const struct io_uring_cqe* cqe,
+                            fl_io_completion_t* completion)
+{
+  io_uring_op_data_t* op_data =
+    (io_uring_op_data_t*)cqe->user_data;
+
+  completion->result = FL_IO_E_NONE;
+  completion->type = op_data->op->type;
+  completion->user_data = op_data->op->user_data;
+
+  switch (op_data->op->type)
+  {
+    case FL_IO_OP_READ:
+    case FL_IO_OP_WRITE:
+    {
+      completion->data.transfer.bytes_transferred = cqe->res;
+      if (cqe->res < 0)
+      {
+        completion->result = map_errno(-cqe->res);
+        completion->data.transfer.bytes_transferred = 0;
+      }
+    }
+    break;
+
+    // TODO: Support data transfer during accept???
+    case FL_IO_OP_ACCEPT:
+    {
+      completion->data.accept.socket =
+        (void*)(intptr_t)cqe->res;
+      if (cqe->res < 0)
+      {
+        completion->result = map_errno(-cqe->res);
+        completion->data.accept.socket = (void*)(intptr_t)-1;
+      }
+    }
+    break;
+
+    // TODO: Support data transfer during connect???
+    case FL_IO_OP_CONNECT:
+    {
+      if (cqe->res < 0)
+      {
+        completion->result = map_errno(-cqe->res);
+      }
+    }
+    break;
+
+    default:
+      break;
+  }
+
+  free(op_data);
 }
 
 static fl_io_error_t io_uring_cancel(fl_io_context_t* ctx,
@@ -422,11 +492,10 @@ static fl_io_error_t io_uring_read_file(fl_io_context_t* ctx,
   io_uring_backend_data_t* data =
     (io_uring_backend_data_t*)ctx->backend_data;
 
-  if (op->size > UINT32_MAX)
+  if (op->data.file.size > UINT32_MAX)
     return FL_IO_E_INVALID_ARGUMENT;
 
-  io_uring_op_user_data_t* op_data =
-    calloc(1, sizeof(*op_data));
+  io_uring_op_data_t* op_data = calloc(1, sizeof(*op_data));
 
   if (!op_data)
     return FL_IO_E_UNKNOWN;
@@ -438,9 +507,9 @@ static fl_io_error_t io_uring_read_file(fl_io_context_t* ctx,
 
   sqe.opcode = IORING_OP_READ;
   sqe.fd = (int)(intptr_t)op->handle;
-  sqe.addr = (uint64_t)(uintptr_t)op->buffer;
-  sqe.len = (uint32_t)op->size;
-  sqe.off = op->offset;
+  sqe.addr = (uint64_t)(uintptr_t)op->data.file.buffer;
+  sqe.len = (uint32_t)op->data.file.size;
+  sqe.off = op->data.file.offset;
   sqe.user_data = (uint64_t)(uintptr_t)op_data;
 
   fl_io_error_t err = io_uring_queue_sqe(&data->sq_ring, &sqe);
@@ -480,11 +549,10 @@ static fl_io_error_t io_uring_write_file(fl_io_context_t* ctx,
   io_uring_backend_data_t* data =
     (io_uring_backend_data_t*)ctx->backend_data;
 
-  if (op->size > UINT32_MAX)
+  if (op->data.file.size > UINT32_MAX)
     return FL_IO_E_INVALID_ARGUMENT;
 
-  io_uring_op_user_data_t* op_data =
-    calloc(1, sizeof(*op_data));
+  io_uring_op_data_t* op_data = calloc(1, sizeof(*op_data));
 
   if (!op_data)
     return FL_IO_E_UNKNOWN;
@@ -496,9 +564,9 @@ static fl_io_error_t io_uring_write_file(fl_io_context_t* ctx,
 
   sqe.opcode = IORING_OP_WRITE;
   sqe.fd = (int)(intptr_t)op->handle;
-  sqe.addr = (uint64_t)(uintptr_t)op->buffer;
-  sqe.len = (uint32_t)op->size;
-  sqe.off = op->offset;
+  sqe.addr = (uint64_t)(uintptr_t)op->data.file.buffer;
+  sqe.len = (uint32_t)op->data.file.size;
+  sqe.off = op->data.file.offset;
   sqe.user_data = (uint64_t)(uintptr_t)op_data;
 
   fl_io_error_t err = io_uring_queue_sqe(&data->sq_ring, &sqe);
@@ -531,16 +599,124 @@ static fl_io_error_t io_uring_write_file(fl_io_context_t* ctx,
 
   return FL_IO_E_NONE;
 }
+
 static fl_io_error_t io_uring_accept(fl_io_context_t* ctx,
                                      fl_io_operation_t* op)
 {
-  return FL_IO_E_UNKNOWN;
+  io_uring_backend_data_t* data =
+    (io_uring_backend_data_t*)ctx->backend_data;
+
+  io_uring_op_data_t* op_data = calloc(1, sizeof(*op_data));
+
+  if (!op_data)
+    return FL_IO_E_UNKNOWN;
+
+  op_data->op = op;
+  op_data->data.accept.addr_len =
+    sizeof(op_data->data.accept.addr);
+
+  struct io_uring_sqe sqe;
+  memset(&sqe, 0, sizeof(sqe));
+
+  sqe.opcode = IORING_OP_ACCEPT;
+  sqe.fd = (int)(intptr_t)op->handle;
+  sqe.addr = (uint64_t)(uintptr_t)&op_data->data.accept.addr;
+  sqe.addr2 =
+    (uint64_t)(uintptr_t)&op_data->data.accept.addr_len;
+  sqe.accept_flags = SOCK_NONBLOCK | SOCK_CLOEXEC;
+  sqe.user_data = (uint64_t)(uintptr_t)op_data;
+
+  fl_io_error_t err = io_uring_queue_sqe(&data->sq_ring, &sqe);
+  if (err != FL_IO_E_NONE)
+  {
+    free(op_data);
+    return err;
+  }
+
+  /*
+   * Firelink now owns the queued operation.
+   *
+   * flush_sq() errors must not cause op_data to be
+   * freed while the SQE remains published.
+   */
+  err = io_uring_flush_sq(data->io_uring_fd, &data->sq_ring);
+  if (err != FL_IO_E_NONE)
+  {
+    /*
+     * TODO:
+     * Track the pending operation and retry submission,
+     * or safely cancel it before reporting failure.
+     *
+     * Returning an error here is only safe if the
+     * API explicitly documents that the operation
+     * may still be pending.
+     */
+    return err;
+  }
+
+  return FL_IO_E_NONE;
 }
 
 static fl_io_error_t io_uring_connect(fl_io_context_t* ctx,
                                       fl_io_operation_t* op)
 {
-  return FL_IO_E_UNKNOWN;
+  io_uring_backend_data_t* data =
+    (io_uring_backend_data_t*)ctx->backend_data;
+
+  io_uring_op_data_t* op_data = calloc(1, sizeof(*op_data));
+
+  if (!op_data)
+    return FL_IO_E_UNKNOWN;
+
+  op_data->op = op;
+
+  fl_io_error_t err = io_uring__address_to_native(
+    &op->data.connect.address, &op_data->data.connect.addr,
+    &op_data->data.connect.addr_len);
+  if (err != FL_IO_E_NONE)
+  {
+    free(op_data);
+    return err;
+  }
+
+  struct io_uring_sqe sqe;
+  memset(&sqe, 0, sizeof(sqe));
+
+  sqe.opcode = IORING_OP_CONNECT;
+  sqe.fd = (int)(intptr_t)op->handle;
+  sqe.addr = (uint64_t)(uintptr_t)&op_data->data.connect.addr;
+  sqe.off = op_data->data.connect.addr_len;
+  sqe.user_data = (uint64_t)(uintptr_t)op_data;
+
+  err = io_uring_queue_sqe(&data->sq_ring, &sqe);
+  if (err != FL_IO_E_NONE)
+  {
+    free(op_data);
+    return err;
+  }
+
+  /*
+   * Firelink now owns the queued operation.
+   *
+   * flush_sq() errors must not cause op_data to be
+   * freed while the SQE remains published.
+   */
+  err = io_uring_flush_sq(data->io_uring_fd, &data->sq_ring);
+  if (err != FL_IO_E_NONE)
+  {
+    /*
+     * TODO:
+     * Track the pending operation and retry submission,
+     * or safely cancel it before reporting failure.
+     *
+     * Returning an error here is only safe if the
+     * API explicitly documents that the operation
+     * may still be pending.
+     */
+    return err;
+  }
+
+  return FL_IO_E_NONE;
 }
 
 static fl_io_error_t io_uring_send(fl_io_context_t* ctx,
@@ -709,6 +885,41 @@ io_uring_wait(io_uring_backend_data_t* data, int timeout_ms)
     return map_errno(-ret);
 
   return FL_IO_E_NONE;
+}
+
+static fl_io_error_t
+io_uring__address_to_native(const fl_socket_address_t* src,
+                            struct sockaddr_storage* dst,
+                            socklen_t* dst_len)
+{
+  memset(dst, 0, sizeof(*dst));
+
+  switch (src->family)
+  {
+    case FL_IO_AF_INET:
+    {
+      struct sockaddr_in* addr = (struct sockaddr_in*)dst;
+
+      addr->sin_family = AF_INET;
+      addr->sin_port = htons(src->port);
+      memcpy(&addr->sin_addr, src->ip.ipv4, 4);
+      *dst_len = sizeof(*addr);
+      return FL_IO_E_NONE;
+    }
+
+    case FL_IO_AF_INET6:
+    {
+      struct sockaddr_in6* addr = (struct sockaddr_in6*)dst;
+      addr->sin6_family = AF_INET6;
+      addr->sin6_port = htons(src->port);
+      memcpy(&addr->sin6_addr, src->ip.ipv6, 16);
+      *dst_len = sizeof(*addr);
+      return FL_IO_E_NONE;
+    }
+
+    default:
+      return FL_IO_E_ADDRESS_FAMILY_NOT_SUPPORTED;
+  }
 }
 
 #endif
