@@ -1,15 +1,28 @@
 #ifdef _WIN32
-#include "iocp_core.h"
-#include "../../io_backend_error.h"
-
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+
+#include <WinSock2.h>
+#include <WS2tcpip.h>
+#include <MSWSock.h>
 #include <Windows.h>
+
+#include "iocp_core.h"
+#include "../../io_backend_error.h"
+
 #include <stdlib.h>
 #include <stdio.h>
 
 #define FL_STATUS_END_OF_FILE (0xC0000011UL)
+
+#define FIRELINK_SUPPORTED_WINSOCK_MINOR_VERSION (2UL)
+#define FIRELINK_SUPPORTED_WINSOCK_MAJOR_VERSION (2UL)
+
+#define FIRELINK_ACCEPT_LOCAL_ADDR_LEN                         \
+  (sizeof(SOCKADDR_STORAGE) + 16)
+#define FIRELINK_ACCEPT_REMOTE_ADDR_LEN                        \
+  (sizeof(SOCKADDR_STORAGE) + 16)
 
 static fl_io_error_t iocp_init(fl_io_context_t* ctx);
 static fl_io_error_t iocp_submit(fl_io_context_t* ctx,
@@ -46,6 +59,28 @@ static fl_io_error_t iocp_disconnect(fl_io_context_t* ctx,
 static fl_io_error_t iocp_timeout(fl_io_context_t* ctx,
                                   fl_io_operation_t* op);
 
+/* IOCP helpers */
+static void
+iocp_process_completion(const OVERLAPPED_ENTRY* entry,
+                        fl_io_completion_t* completion);
+static fl_io_error_t get_extended_socket_functions(void);
+static fl_io_error_t init_winsock(void);
+static fl_io_error_t iocp_process_accept_addresses(
+  char* local_addr_str, size_t local_addr_str_len,
+  char* peer_addr_str, size_t peer_addr_str_len,
+  uint16_t* local_port, uint16_t* peer_port,
+  char* accept_addrs_buffer);
+static fl_io_error_t
+iocp_address_to_native(const fl_socket_address_t* src,
+                       struct sockaddr_storage* dst,
+                       socklen_t* dst_len);
+
+// Extented socket functions
+static LPFN_ACCEPTEX lpfn_accept_ex;
+static LPFN_GETACCEPTEXSOCKADDRS lpfn_get_accept_ex_sockaddrs;
+static LPFN_CONNECTEX lpfn_connect_ex;
+static LPFN_DISCONNECTEX lpfn_disconnect_ex;
+
 typedef struct
 {
   HANDLE iocp_handle;
@@ -55,7 +90,23 @@ typedef struct
 {
   OVERLAPPED ov;
   fl_io_operation_t* op;
-} iocp_op_user_data_t;
+
+  union
+  {
+    struct
+    {
+      SOCKET accept_socket;
+      char address_buffer[FIRELINK_ACCEPT_LOCAL_ADDR_LEN +
+                          FIRELINK_ACCEPT_REMOTE_ADDR_LEN];
+    } accept;
+
+    struct
+    {
+      struct sockaddr_storage dst;
+    } connect;
+
+  } data;
+} iocp_op_data_t;
 
 static const struct fl_io_backend_vtable iocp_vtable = {
   .init = iocp_init,
@@ -83,13 +134,31 @@ static fl_io_error_t iocp_init(fl_io_context_t* ctx)
   }
 
   ctx->backend_data = data;
+
+  fl_io_error_t err = init_winsock();
+  if (err != FL_IO_E_NONE)
+  {
+    CloseHandle(data->iocp_handle);
+    free(data);
+    return err;
+  }
+
+  err = get_extended_socket_functions();
+  if (err != FL_IO_E_NONE)
+  {
+    WSACleanup();
+    CloseHandle(data->iocp_handle);
+    free(data);
+    return err;
+  }
+
   return FL_IO_E_NONE;
 }
 
 static fl_io_error_t iocp_submit(fl_io_context_t* ctx,
                                  fl_io_operation_t* op)
 {
-  fl_io_error_t res = 0;
+  fl_io_error_t res = FL_IO_E_UNKNOWN;
   switch (op->type)
   {
     case FL_IO_OP_READ:
@@ -162,38 +231,171 @@ static fl_io_error_t iocp_poll(fl_io_context_t* ctx,
 
   for (unsigned int i = 0; i < removed; ++i)
   {
-    LPOVERLAPPED ov = entries[i].lpOverlapped;
-    fprintf(
-      stderr, "IOCP completion: status=0x%08lX, bytes=%lu\n",
-      (unsigned long)ov->Internal,
-      (unsigned long)entries[i].dwNumberOfBytesTransferred);
-
-    iocp_op_user_data_t* state = (iocp_op_user_data_t*)ov;
-    completions[i].operation = state->op;
-    completions[i].user_data = state->op->user_data;
-
-    if (state->op->type == FL_IO_OP_READ &&
-        ov->Internal == FL_STATUS_END_OF_FILE)
-    {
-      // EOF is a successful zero-byte read.
-      completions[i].result = FL_IO_E_NONE;
-      completions[i].bytes_transferred = 0;
-    }
-    else
-    {
-      completions[i].result =
-        map_win_ntstatus((int)ov->Internal);
-
-      completions[i].bytes_transferred =
-        entries[i].dwNumberOfBytesTransferred;
-    }
-
-    free(state);
+    iocp_process_completion(&entries[i], &completions[i]);
   }
 
   *n_completions = (int)removed;
   free(entries);
   return FL_IO_E_NONE;
+}
+
+static void
+iocp_process_completion(const OVERLAPPED_ENTRY* entry,
+                        fl_io_completion_t* completion)
+{
+  LPOVERLAPPED ov = entry->lpOverlapped;
+  fprintf(stderr,
+          "IOCP completion: status=0x%08lX, bytes=%lu\n",
+          (unsigned long)ov->Internal,
+          (unsigned long)entry->dwNumberOfBytesTransferred);
+
+  iocp_op_data_t* op_data = (iocp_op_data_t*)ov;
+  completion->type = op_data->op->type;
+  completion->user_data = op_data->op->user_data;
+
+  switch (op_data->op->type)
+  {
+    case FL_IO_OP_READ:
+    {
+      if (ov->Internal == FL_STATUS_END_OF_FILE)
+      {
+        // EOF is a successful zero-byte read.
+        completion->result = FL_IO_E_NONE;
+        completion->data.transfer.bytes_transferred = 0;
+      }
+      else
+      {
+        completion->result =
+          map_win_ntstatus((int)ov->Internal);
+
+        completion->data.transfer.bytes_transferred =
+          entry->dwNumberOfBytesTransferred;
+      }
+    }
+    break;
+
+    case FL_IO_OP_WRITE:
+    {
+      completion->result = map_win_ntstatus((int)ov->Internal);
+      completion->data.transfer.bytes_transferred =
+        entry->dwNumberOfBytesTransferred;
+    }
+    break;
+
+    // TODO: Support data transfer during accept???
+    case FL_IO_OP_ACCEPT:
+    {
+      SOCKET listening_socket =
+        (SOCKET)(uintptr_t)op_data->op->handle;
+      SOCKET accept_socket = op_data->data.accept.accept_socket;
+
+      completion->result = map_win_ntstatus((int)ov->Internal);
+      if (completion->result != FL_IO_E_NONE)
+      {
+        closesocket(accept_socket);
+        break;
+      }
+
+      // Update context
+      if (setsockopt(accept_socket, SOL_SOCKET,
+                     SO_UPDATE_ACCEPT_CONTEXT,
+                     (char*)(&listening_socket),
+                     sizeof(listening_socket)) == SOCKET_ERROR)
+      {
+        completion->result =
+          map_winsock_error(WSAGetLastError());
+        closesocket(accept_socket);
+        break;
+      }
+
+      char local_addr_str[INET6_ADDRSTRLEN];
+      char peer_addr_str[INET6_ADDRSTRLEN];
+      memset(local_addr_str, 0, INET6_ADDRSTRLEN);
+      memset(peer_addr_str, 0, INET6_ADDRSTRLEN);
+
+      uint16_t local_port = 0;
+      uint16_t peer_port = 0;
+
+      completion->result = iocp_process_accept_addresses(
+        local_addr_str, INET6_ADDRSTRLEN, peer_addr_str,
+        INET6_ADDRSTRLEN, &local_port, &peer_port,
+        op_data->data.accept.address_buffer);
+      if (completion->result != FL_IO_E_NONE)
+      {
+        closesocket(accept_socket);
+        break;
+      }
+
+      fprintf(
+        stdout, "%s:%d accepted a connection from %s:%d\n",
+        local_addr_str, local_port, peer_addr_str, peer_port);
+
+      completion->data.accept.socket =
+        (void*)(uintptr_t)accept_socket;
+    }
+    break;
+
+    // TODO: Support data transfer during connect???
+    case FL_IO_OP_CONNECT:
+    {
+      SOCKET connecting_socket =
+        (SOCKET)(uintptr_t)op_data->op->handle;
+
+      completion->result = map_win_ntstatus((int)ov->Internal);
+      if (completion->result != FL_IO_E_NONE)
+      {
+        break;
+      }
+
+      // Update context
+      if (setsockopt(connecting_socket, SOL_SOCKET,
+                     SO_UPDATE_CONNECT_CONTEXT, NULL,
+                     0) == SOCKET_ERROR)
+      {
+        completion->result =
+          map_winsock_error(WSAGetLastError());
+        break;
+      }
+
+      char dst_addr_str[INET6_ADDRSTRLEN];
+      memset(dst_addr_str, 0, INET6_ADDRSTRLEN);
+      uint16_t port = 0;
+
+      if (op_data->data.connect.dst.ss_family == AF_INET)
+      {
+        inet_ntop(
+          AF_INET,
+          &((struct sockaddr_in*)&op_data->data.connect.dst)
+             ->sin_addr,
+          dst_addr_str, INET6_ADDRSTRLEN);
+
+        port = ntohs(
+          ((struct sockaddr_in*)&op_data->data.connect.dst)
+            ->sin_port);
+      }
+      else if (op_data->data.connect.dst.ss_family == AF_INET6)
+      {
+        inet_ntop(
+          AF_INET6,
+          &((struct sockaddr_in6*)&op_data->data.connect.dst)
+             ->sin6_addr,
+          dst_addr_str, INET6_ADDRSTRLEN);
+
+        port = ntohs(
+          ((struct sockaddr_in6*)&op_data->data.connect.dst)
+            ->sin6_port);
+      }
+
+      fprintf(stdout, "Connected to %s:%d\n", dst_addr_str,
+              port);
+    }
+    break;
+
+    default:
+      break;
+  }
+
+  free(op_data);
 }
 
 static fl_io_error_t iocp_cancel(fl_io_context_t* ctx,
@@ -210,6 +412,12 @@ static fl_io_error_t iocp_destroy(fl_io_context_t* ctx)
   CloseHandle(data->iocp_handle);
   free(ctx->backend_data);
   ctx->backend_data = NULL;
+
+  if (WSACleanup() == SOCKET_ERROR)
+  {
+    return map_winsock_error(WSAGetLastError());
+  }
+
   return FL_IO_E_NONE;
 }
 
@@ -239,17 +447,18 @@ const struct fl_io_backend_vtable* fl_backend_iocp(void)
 static fl_io_error_t iocp_read_file(fl_io_context_t* ctx,
                                     fl_io_operation_t* op)
 {
-  iocp_op_user_data_t* op_data =
-    (iocp_op_user_data_t*)calloc(1, sizeof(*op_data));
+  iocp_op_data_t* op_data =
+    (iocp_op_data_t*)calloc(1, sizeof(*op_data));
 
   if (op_data == NULL)
     return FL_IO_E_UNKNOWN;
 
   op_data->op = op;
-  op_data->ov.Offset = (DWORD)(op->offset & 0xFFFFFFFFULL);
-  op_data->ov.OffsetHigh = (DWORD)(op->offset >> 32);
-  BOOL res = ReadFile((HANDLE)op->handle, op->buffer, op->size,
-                      NULL, &op_data->ov);
+  op_data->ov.Offset =
+    (DWORD)(op->data.file.offset & 0xFFFFFFFFULL);
+  op_data->ov.OffsetHigh = (DWORD)(op->data.file.offset >> 32);
+  BOOL res = ReadFile((HANDLE)op->handle, op->data.file.buffer,
+                      op->data.file.size, NULL, &op_data->ov);
   if (res != TRUE)
   {
     DWORD err = GetLastError();
@@ -266,17 +475,18 @@ static fl_io_error_t iocp_read_file(fl_io_context_t* ctx,
 static fl_io_error_t iocp_write_file(fl_io_context_t* ctx,
                                      fl_io_operation_t* op)
 {
-  iocp_op_user_data_t* op_data =
-    (iocp_op_user_data_t*)calloc(1, sizeof(*op_data));
+  iocp_op_data_t* op_data =
+    (iocp_op_data_t*)calloc(1, sizeof(*op_data));
 
   if (op_data == NULL)
     return FL_IO_E_UNKNOWN;
 
   op_data->op = op;
-  op_data->ov.Offset = (DWORD)(op->offset & 0xFFFFFFFFULL);
-  op_data->ov.OffsetHigh = (DWORD)(op->offset >> 32);
-  BOOL res = WriteFile((HANDLE)op->handle, op->buffer, op->size,
-                       NULL, &op_data->ov);
+  op_data->ov.Offset =
+    (DWORD)(op->data.file.offset & 0xFFFFFFFFULL);
+  op_data->ov.OffsetHigh = (DWORD)(op->data.file.offset >> 32);
+  BOOL res = WriteFile((HANDLE)op->handle, op->data.file.buffer,
+                       op->data.file.size, NULL, &op_data->ov);
   if (res != TRUE)
   {
     DWORD err = GetLastError();
@@ -292,13 +502,111 @@ static fl_io_error_t iocp_write_file(fl_io_context_t* ctx,
 static fl_io_error_t iocp_accept(fl_io_context_t* ctx,
                                  fl_io_operation_t* op)
 {
-  return FL_IO_E_UNKNOWN;
+  iocp_op_data_t* op_data =
+    (iocp_op_data_t*)calloc(1, sizeof(*op_data));
+
+  if (op_data == NULL)
+    return FL_IO_E_UNKNOWN;
+
+  op_data->op = op;
+
+  SOCKET s = (SOCKET)(uintptr_t)op->handle;
+  WSAPROTOCOL_INFOW info;
+  memset(&info, 0, sizeof(info));
+  int opt_len = sizeof(info);
+
+  if (getsockopt(s, SOL_SOCKET, SO_PROTOCOL_INFO,
+                 (char*)(&info), &opt_len) != 0)
+  {
+    int err = WSAGetLastError();
+    free(op_data);
+    return map_winsock_error(err);
+  }
+
+  // Create the accept socket
+  op_data->data.accept.accept_socket =
+    WSASocketW(0, 0, 0, &info, 0, WSA_FLAG_OVERLAPPED);
+  if (op_data->data.accept.accept_socket == INVALID_SOCKET)
+  {
+    int err = WSAGetLastError();
+    free(op_data);
+    return map_winsock_error(err);
+  }
+
+  DWORD bytes_received = ULONG_MAX;
+  if (lpfn_accept_ex(s, op_data->data.accept.accept_socket,
+                     op_data->data.accept.address_buffer, 0,
+                     FIRELINK_ACCEPT_LOCAL_ADDR_LEN,
+                     FIRELINK_ACCEPT_REMOTE_ADDR_LEN,
+                     &bytes_received, &op_data->ov) != TRUE)
+  {
+    int error = WSAGetLastError();
+    if (error != ERROR_IO_PENDING)
+    {
+      closesocket(op_data->data.accept.accept_socket);
+      free(op_data);
+      return map_winsock_error(error);
+    }
+  }
+
+  // Associate accep socket with the IO completion port
+  HANDLE res = CreateIoCompletionPort(
+    (HANDLE)op_data->data.accept.accept_socket,
+    ((iocp_backend_data_t*)ctx->backend_data)->iocp_handle,
+    (ULONG_PTR)op_data->data.accept.accept_socket, 0);
+
+  if (res == NULL)
+  {
+    DWORD err = GetLastError();
+    closesocket(op_data->data.accept.accept_socket);
+    free(op_data);
+    return map_win_sys_error(err);
+  }
+
+  return FL_IO_E_NONE;
 }
 
 static fl_io_error_t iocp_connect(fl_io_context_t* ctx,
                                   fl_io_operation_t* op)
 {
-  return FL_IO_E_UNKNOWN;
+  iocp_op_data_t* op_data =
+    (iocp_op_data_t*)calloc(1, sizeof(*op_data));
+
+  if (op_data == NULL)
+    return FL_IO_E_UNKNOWN;
+
+  op_data->op = op;
+
+  socklen_t sock_len = sizeof(struct sockaddr_storage);
+  fl_io_error_t err = iocp_address_to_native(
+    &op->data.connect.address, &op_data->data.connect.dst,
+    &sock_len);
+  if (err != FL_IO_E_NONE)
+  {
+    free(op_data);
+    return err;
+  }
+
+  SOCKET s = (SOCKET)(uintptr_t)op->handle;
+
+  /*
+    ConnectEx requires a bound socket. Right now firelink
+    assumes the socket is bound! TODO: Handle differently?
+  */
+
+  if (lpfn_connect_ex(
+        s, (struct sockaddr*)&op_data->data.connect.dst,
+        sock_len, NULL, 0, NULL, &op_data->ov) != TRUE)
+  {
+    int error = WSAGetLastError();
+    if (error != ERROR_IO_PENDING)
+    {
+      free(op_data);
+      return map_winsock_error(error);
+    }
+  }
+
+  return FL_IO_E_NONE;
 }
 
 static fl_io_error_t iocp_send(fl_io_context_t* ctx,
@@ -335,6 +643,242 @@ static fl_io_error_t iocp_timeout(fl_io_context_t* ctx,
                                   fl_io_operation_t* op)
 {
   return FL_IO_E_UNKNOWN;
+}
+
+static fl_io_error_t get_extended_socket_functions(void)
+{
+  fl_io_error_t err = FL_IO_E_NONE;
+  DWORD dw_bytes_returned = 0;
+
+  // create a dummy socket
+  SOCKET dummy_socket = WSASocketW(
+    AF_INET, SOCK_STREAM, 0, NULL, 0, WSA_FLAG_OVERLAPPED);
+  if (dummy_socket == INVALID_SOCKET)
+  {
+    err = map_winsock_error(WSAGetLastError());
+    return err;
+  }
+
+  // retrieve pointer to the AcceptEx function
+  {
+    GUID guid = WSAID_ACCEPTEX;
+    if (WSAIoctl(dummy_socket,
+                 SIO_GET_EXTENSION_FUNCTION_POINTER, &guid,
+                 sizeof(guid), &lpfn_accept_ex,
+                 sizeof(lpfn_accept_ex), &dw_bytes_returned,
+                 NULL, NULL) != 0)
+    {
+      err = map_winsock_error(WSAGetLastError());
+      closesocket(dummy_socket);
+      return err;
+    }
+  }
+
+  // retrieve pointer to the GetAcceptExSockaddrs function
+  {
+    GUID guid = WSAID_GETACCEPTEXSOCKADDRS;
+    if (WSAIoctl(dummy_socket,
+                 SIO_GET_EXTENSION_FUNCTION_POINTER, &guid,
+                 sizeof(guid), &lpfn_get_accept_ex_sockaddrs,
+                 sizeof(lpfn_get_accept_ex_sockaddrs),
+                 &dw_bytes_returned, NULL, NULL) != 0)
+    {
+      err = map_winsock_error(WSAGetLastError());
+      closesocket(dummy_socket);
+      return err;
+    }
+  }
+
+  // retrieve pointer to the ConnectEx function
+  {
+    GUID guid = WSAID_CONNECTEX;
+    if (WSAIoctl(dummy_socket,
+                 SIO_GET_EXTENSION_FUNCTION_POINTER, &guid,
+                 sizeof(guid), &lpfn_connect_ex,
+                 sizeof(lpfn_connect_ex), &dw_bytes_returned,
+                 NULL, NULL) != 0)
+    {
+      err = map_winsock_error(WSAGetLastError());
+      closesocket(dummy_socket);
+      return err;
+    }
+  }
+
+  // retrieve pointer to the DisconnectEx function
+  {
+    GUID guid = WSAID_DISCONNECTEX;
+    if (WSAIoctl(dummy_socket,
+                 SIO_GET_EXTENSION_FUNCTION_POINTER, &guid,
+                 sizeof(guid), &lpfn_disconnect_ex,
+                 sizeof(lpfn_disconnect_ex), &dw_bytes_returned,
+                 NULL, NULL) != 0)
+    {
+      err = map_winsock_error(WSAGetLastError());
+      closesocket(dummy_socket);
+      return err;
+    }
+  }
+
+  if (closesocket(dummy_socket) != 0)
+  {
+    err = map_winsock_error(WSAGetLastError());
+    return err;
+  }
+
+  return err;
+}
+
+static fl_io_error_t init_winsock(void)
+{
+  WSADATA wsa_data;
+  memset(&wsa_data, 0, sizeof(wsa_data));
+
+  WORD winsock_version_requested =
+    MAKEWORD(FIRELINK_SUPPORTED_WINSOCK_MAJOR_VERSION,
+             FIRELINK_SUPPORTED_WINSOCK_MINOR_VERSION);
+
+  int res = WSAStartup(winsock_version_requested, &wsa_data);
+  if (res != 0)
+  {
+    return map_winsock_error(res);
+  }
+  else if (wsa_data.wVersion != winsock_version_requested)
+  {
+    return FL_IO_E_NOT_SUPPORTED;
+  }
+
+  if (wsa_data.wHighVersion != wsa_data.wVersion)
+  {
+    // Newer winsock version available TODO: Log?
+  }
+
+  return FL_IO_E_NONE;
+}
+
+static fl_io_error_t iocp_process_accept_addresses(
+  char* local_addr_str, size_t local_addr_str_len,
+  char* peer_addr_str, size_t peer_addr_str_len,
+  uint16_t* local_port, uint16_t* peer_port,
+  char* accept_addrs_buffer)
+{
+  // Get acceptEx addresses
+  LPSOCKADDR local_addr_ptr = NULL;
+  LPSOCKADDR peer_addr_ptr = NULL;
+  int local_addr_len_out =
+    0; // filled by get_accept_ex_sockaddrs
+  int peer_addr_len_out =
+    0; // filled by get_accept_ex_sockaddrs
+
+  lpfn_get_accept_ex_sockaddrs(
+    accept_addrs_buffer, 0, FIRELINK_ACCEPT_LOCAL_ADDR_LEN,
+    FIRELINK_ACCEPT_REMOTE_ADDR_LEN, &local_addr_ptr,
+    &local_addr_len_out, &peer_addr_ptr, &peer_addr_len_out);
+
+  if (local_addr_ptr == NULL || peer_addr_ptr == NULL)
+  {
+    return FL_IO_E_UNKNOWN;
+  }
+  else
+  {
+    if (local_addr_ptr->sa_family == AF_INET)
+    {
+      if (inet_ntop(
+            AF_INET,
+            &((struct sockaddr_in*)local_addr_ptr)->sin_addr,
+            local_addr_str, local_addr_str_len) == NULL)
+      {
+        return map_winsock_error(WSAGetLastError());
+      }
+
+      *local_port =
+        ntohs(((struct sockaddr_in*)local_addr_ptr)->sin_port);
+    }
+    else if (local_addr_ptr->sa_family == AF_INET6)
+    {
+      if (inet_ntop(
+            AF_INET6,
+            &((struct sockaddr_in6*)local_addr_ptr)->sin6_addr,
+            local_addr_str, local_addr_str_len) == NULL)
+      {
+        return map_winsock_error(WSAGetLastError());
+      }
+
+      *local_port = ntohs(
+        ((struct sockaddr_in6*)local_addr_ptr)->sin6_port);
+    }
+    else
+    {
+      return FL_IO_E_ADDRESS_FAMILY_NOT_SUPPORTED;
+    }
+
+    if (peer_addr_ptr->sa_family == AF_INET)
+    {
+      if (inet_ntop(
+            AF_INET,
+            &((struct sockaddr_in*)peer_addr_ptr)->sin_addr,
+            peer_addr_str, peer_addr_str_len) == NULL)
+      {
+        return map_winsock_error(WSAGetLastError());
+      }
+
+      *peer_port =
+        ntohs(((struct sockaddr_in*)peer_addr_ptr)->sin_port);
+    }
+    else if (local_addr_ptr->sa_family == AF_INET6)
+    {
+      if (inet_ntop(
+            AF_INET6,
+            &((struct sockaddr_in6*)peer_addr_ptr)->sin6_addr,
+            peer_addr_str, peer_addr_str_len) == NULL)
+      {
+        return map_winsock_error(WSAGetLastError());
+      }
+
+      *peer_port =
+        ntohs(((struct sockaddr_in6*)peer_addr_ptr)->sin6_port);
+    }
+    else
+    {
+      return FL_IO_E_ADDRESS_FAMILY_NOT_SUPPORTED;
+    }
+  }
+
+  return FL_IO_E_NONE;
+}
+
+static fl_io_error_t
+iocp_address_to_native(const fl_socket_address_t* src,
+                       struct sockaddr_storage* dst,
+                       socklen_t* dst_len)
+{
+  memset(dst, 0, sizeof(*dst));
+
+  switch (src->family)
+  {
+    case FL_IO_AF_INET:
+    {
+      struct sockaddr_in* addr = (struct sockaddr_in*)dst;
+
+      addr->sin_family = AF_INET;
+      addr->sin_port = htons(src->port);
+      memcpy(&addr->sin_addr, src->ip.ipv4, 4);
+      *dst_len = sizeof(*addr);
+      return FL_IO_E_NONE;
+    }
+
+    case FL_IO_AF_INET6:
+    {
+      struct sockaddr_in6* addr = (struct sockaddr_in6*)dst;
+      addr->sin6_family = AF_INET6;
+      addr->sin6_port = htons(src->port);
+      memcpy(&addr->sin6_addr, src->ip.ipv6, 16);
+      *dst_len = sizeof(*addr);
+      return FL_IO_E_NONE;
+    }
+
+    default:
+      return FL_IO_E_ADDRESS_FAMILY_NOT_SUPPORTED;
+  }
 }
 
 #endif

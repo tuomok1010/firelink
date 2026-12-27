@@ -122,8 +122,8 @@ int test_read_file()
   memset(&op, 0, sizeof(op));
   op.type = FL_IO_OP_READ;
   op.handle = (void*)(uintptr_t)h_file_1;
-  op.buffer = buffer;
-  op.size = sizeof(buffer);
+  op.data.file.buffer = buffer;
+  op.data.file.size = sizeof(buffer);
   op.user_data = (void*)&user_data_test;
 
   // Submit operation
@@ -138,9 +138,8 @@ int test_read_file()
 
   TEST_ASSERT(err == FL_IO_E_NONE);
   TEST_ASSERT(completed_count == 1);
-  TEST_ASSERT(completed_ops[0].operation == &op);
   TEST_ASSERT(completed_ops[0].result == FL_IO_E_NONE);
-  TEST_ASSERT(completed_ops[0].bytes_transferred == 15);
+  TEST_ASSERT(completed_ops[0].data.transfer.bytes_transferred == 15);
   TEST_ASSERT(*(int*)completed_ops[0].user_data ==
               user_data_test);
   TEST_ASSERT(strcmp(buffer, "Hello Firelink!") == 0);
@@ -213,13 +212,13 @@ int test_read_file_multiple()
     // Fill operation data
     ops[i].type = FL_IO_OP_READ;
     ops[i].handle = (void*)(uintptr_t)h_files[i];
-    ops[i].buffer = buffers[i];
-    ops[i].size = sizeof(buffers[i]);
+    ops[i].data.file.buffer = buffers[i];
+    ops[i].data.file.size = sizeof(buffers[i]);
     ops[i].user_data = (void*)&user_datas[i];
 
     // Test offset with operation 1
     if (i == 0)
-      ops[i].offset = 1;
+      ops[i].data.file.offset = 1;
 
     // Submit operation
     err = io_submit(ctx, &ops[i]);
@@ -257,7 +256,7 @@ int test_read_file_multiple()
             "Completion %u: id=%d, result=%d, bytes=%d\n", i,
             *(int*)completed_ops[i].user_data,
             completed_ops[i].result,
-            completed_ops[i].bytes_transferred);
+            completed_ops[i].data.transfer.bytes_transferred);
 
     TEST_ASSERT(completed_ops[i].result == FL_IO_E_NONE);
 
@@ -267,25 +266,21 @@ int test_read_file_multiple()
     TEST_ASSERT(!seen[id - 1]);
     seen[id - 1] = true;
 
-    // Verify that completed operation matches original
-    // operation
-    TEST_ASSERT(completed_ops[i].operation == &ops[id - 1]);
-
     if (id == 1)
     {
-      TEST_ASSERT(completed_ops[i].bytes_transferred == 14);
+      TEST_ASSERT(completed_ops[i].data.transfer.bytes_transferred == 14);
       TEST_ASSERT(memcmp(buffers[0], "ello Firelink!", 15) ==
                   0);
     }
     else if (id == 2)
     {
-      TEST_ASSERT(completed_ops[i].bytes_transferred == 512);
+      TEST_ASSERT(completed_ops[i].data.transfer.bytes_transferred == 512);
       for (size_t j = 0; j < 512; ++j)
         TEST_ASSERT(buffers[1][j] == 'A');
     }
     else if (id == 3)
     {
-      TEST_ASSERT(completed_ops[i].bytes_transferred == 0);
+      TEST_ASSERT(completed_ops[i].data.transfer.bytes_transferred == 0);
       for (size_t j = 0; j < 512; ++j)
         TEST_ASSERT(buffers[2][j] == (char)0xCC);
     }
@@ -295,7 +290,7 @@ int test_read_file_multiple()
   for (unsigned int i = 0; i < 3; ++i)
     TEST_ASSERT(seen[i] != false);
 
-  // Assign 0 (Success) ro return value
+  // Assign 0 (Success) to return value
   result = 0;
 
 cleanup:

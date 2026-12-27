@@ -7,7 +7,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
-fl_io_error_t map_winsock_error(unsigned int internal_error)
+fl_io_error_t map_winsock_error(int internal_error)
 {
   switch (internal_error)
   {
