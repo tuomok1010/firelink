@@ -138,7 +138,6 @@ int test_read_file()
 
   TEST_ASSERT(err == FL_IO_E_NONE);
   TEST_ASSERT(completed_count == 1);
-  TEST_ASSERT(completed_ops[0].operation == &op);
   TEST_ASSERT(completed_ops[0].result == FL_IO_E_NONE);
   TEST_ASSERT(completed_ops[0].data.transfer.bytes_transferred == 15);
   TEST_ASSERT(*(int*)completed_ops[0].user_data ==
@@ -266,10 +265,6 @@ int test_read_file_multiple()
     TEST_ASSERT(id >= 1 && id <= 3);
     TEST_ASSERT(!seen[id - 1]);
     seen[id - 1] = true;
-
-    // Verify that completed operation matches original
-    // operation
-    TEST_ASSERT(completed_ops[i].operation == &ops[id - 1]);
 
     if (id == 1)
     {

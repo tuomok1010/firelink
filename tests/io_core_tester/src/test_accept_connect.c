@@ -238,10 +238,6 @@ int test_accept_connect()
     TEST_ASSERT(!seen[id - 1]);
     seen[id - 1] = true;
 
-    // Verify that completed operation matches original
-    // operation
-    TEST_ASSERT(completed_ops[i].operation == &ops[id - 1]);
-
     // Accept operation
     if (id == 1)
     {

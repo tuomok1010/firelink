@@ -159,7 +159,6 @@ int test_write_file()
 
   TEST_ASSERT(err == FL_IO_E_NONE);
   TEST_ASSERT(completed_count == 1);
-  TEST_ASSERT(completed_ops[0].operation == &op);
   TEST_ASSERT(completed_ops[0].result == FL_IO_E_NONE);
   TEST_ASSERT(completed_ops[0].data.transfer.bytes_transferred ==
               strlen(data_str));
@@ -299,10 +298,6 @@ int test_write_file_multiple()
     TEST_ASSERT(!seen[id - 1]);
     seen[id - 1] = true;
 
-    // Verify that completed operation matches original
-    // operation
-    TEST_ASSERT(completed_ops[i].operation == &ops[id - 1]);
-
     // Verify bytes transferred
     TEST_ASSERT(completed_ops[i].data.transfer.bytes_transferred ==
                 strlen(buffers[id - 1]));
@@ -395,7 +390,6 @@ int test_write_file_offset()
 
   TEST_ASSERT(err == FL_IO_E_NONE);
   TEST_ASSERT(completed_count == 1);
-  TEST_ASSERT(completed_ops[0].operation == &op);
   TEST_ASSERT(completed_ops[0].result == FL_IO_E_NONE);
   TEST_ASSERT(completed_ops[0].data.transfer.bytes_transferred ==
               strlen(data_str));
@@ -423,7 +417,6 @@ int test_write_file_offset()
 
   TEST_ASSERT(err == FL_IO_E_NONE);
   TEST_ASSERT(completed_count == 1);
-  TEST_ASSERT(completed_ops[1].operation == &op2);
   TEST_ASSERT(completed_ops[1].result == FL_IO_E_NONE);
   TEST_ASSERT(completed_ops[1].data.transfer.bytes_transferred ==
               strlen(data_offset));

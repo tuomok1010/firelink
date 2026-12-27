@@ -250,7 +250,7 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
           (unsigned long)entry->dwNumberOfBytesTransferred);
 
   iocp_op_data_t* op_data = (iocp_op_data_t*)ov;
-  completion->operation = op_data->op;
+  completion->type = op_data->op->type;
   completion->user_data = op_data->op->user_data;
 
   switch (op_data->op->type)

@@ -94,7 +94,8 @@ extern "C"
         fl_socket_address_t address;
       } connect;
 
-      // TODO: union for accept? for example for data transfer buffer + size on accept??
+      // TODO: union for accept? for example for data transfer
+      // buffer + size on accept??
 
     } data;
 
@@ -102,7 +103,7 @@ extern "C"
 
   typedef struct
   {
-    fl_io_operation_t* operation;
+    fl_io_op_type_t type;
     void* user_data;
     fl_io_error_t result;
 
