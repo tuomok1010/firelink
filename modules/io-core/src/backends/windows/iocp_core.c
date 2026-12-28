@@ -261,14 +261,14 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
       {
         // EOF is a successful zero-byte read.
         completion->result = FL_IO_E_NONE;
-        completion->data.transfer.bytes_transferred = 0;
+        completion->data.file.bytes_transferred = 0;
       }
       else
       {
         completion->result =
           map_win_ntstatus((int)ov->Internal);
 
-        completion->data.transfer.bytes_transferred =
+        completion->data.file.bytes_transferred =
           entry->dwNumberOfBytesTransferred;
       }
     }
@@ -277,7 +277,7 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
     case FL_IO_OP_WRITE:
     {
       completion->result = map_win_ntstatus((int)ov->Internal);
-      completion->data.transfer.bytes_transferred =
+      completion->data.file.bytes_transferred =
         entry->dwNumberOfBytesTransferred;
     }
     break;
@@ -391,6 +391,34 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
     }
     break;
 
+    case FL_IO_OP_SEND:
+    {
+      completion->result = map_win_ntstatus((int)ov->Internal);
+      if (completion->result != FL_IO_E_NONE)
+      {
+        break;
+      }
+
+      completion->data.stream.bytes_transferred =
+        entry->dwNumberOfBytesTransferred;
+    }
+    break;
+
+    case FL_IO_OP_SEND_TO:
+    {
+      // TODO: implement
+    }
+    break;
+
+    case FL_IO_OP_RECV:
+    {
+      completion->result = map_win_ntstatus((int)ov->Internal);
+
+      completion->data.file.bytes_transferred =
+        entry->dwNumberOfBytesTransferred;
+    }
+    break;
+
     default:
       break;
   }
@@ -462,7 +490,7 @@ static fl_io_error_t iocp_read_file(fl_io_context_t* ctx,
   if (res != TRUE)
   {
     DWORD err = GetLastError();
-    if (err != ERROR_IO_PENDING)
+    if (err != WSA_IO_PENDING)
     {
       free(op_data);
       return map_win_sys_error(err);
@@ -490,7 +518,7 @@ static fl_io_error_t iocp_write_file(fl_io_context_t* ctx,
   if (res != TRUE)
   {
     DWORD err = GetLastError();
-    if (err != ERROR_IO_PENDING)
+    if (err != WSA_IO_PENDING)
     {
       free(op_data);
       return map_win_sys_error(err);
@@ -541,7 +569,7 @@ static fl_io_error_t iocp_accept(fl_io_context_t* ctx,
                      &bytes_received, &op_data->ov) != TRUE)
   {
     int error = WSAGetLastError();
-    if (error != ERROR_IO_PENDING)
+    if (error != WSA_IO_PENDING)
     {
       closesocket(op_data->data.accept.accept_socket);
       free(op_data);
@@ -599,7 +627,7 @@ static fl_io_error_t iocp_connect(fl_io_context_t* ctx,
         sock_len, NULL, 0, NULL, &op_data->ov) != TRUE)
   {
     int error = WSAGetLastError();
-    if (error != ERROR_IO_PENDING)
+    if (error != WSA_IO_PENDING)
     {
       free(op_data);
       return map_winsock_error(error);
@@ -612,7 +640,33 @@ static fl_io_error_t iocp_connect(fl_io_context_t* ctx,
 static fl_io_error_t iocp_send(fl_io_context_t* ctx,
                                fl_io_operation_t* op)
 {
-  return FL_IO_E_UNKNOWN;
+  iocp_op_data_t* op_data =
+    (iocp_op_data_t*)calloc(1, sizeof(*op_data));
+
+  if (op_data == NULL)
+    return FL_IO_E_UNKNOWN;
+
+  op_data->op = op;
+
+  SOCKET s = (SOCKET)(uintptr_t)op->handle;
+  DWORD flags = 0;
+  WSABUF wsa_buf = {.buf = op->data.stream.buffer,
+                    .len = op->data.stream.size};
+
+  int res =
+    WSASend(s, &wsa_buf, 1, NULL, flags, &op_data->ov, NULL);
+
+  if (res == SOCKET_ERROR)
+  {
+    int error = WSAGetLastError();
+    if (error != WSA_IO_PENDING)
+    {
+      free(op_data);
+      return map_winsock_error(error);
+    }
+  }
+
+  return FL_IO_E_NONE;
 }
 
 static fl_io_error_t iocp_send_to(fl_io_context_t* ctx,
@@ -624,7 +678,32 @@ static fl_io_error_t iocp_send_to(fl_io_context_t* ctx,
 static fl_io_error_t iocp_recv(fl_io_context_t* ctx,
                                fl_io_operation_t* op)
 {
-  return FL_IO_E_UNKNOWN;
+  iocp_op_data_t* op_data =
+    (iocp_op_data_t*)calloc(1, sizeof(*op_data));
+
+  if (op_data == NULL)
+    return FL_IO_E_UNKNOWN;
+
+  op_data->op = op;
+
+  SOCKET s = (SOCKET)(uintptr_t)op->handle;
+  DWORD flags = 0;
+  WSABUF wsa_buf = {.buf = (CHAR*)op->data.stream.buffer,
+                    .len = (ULONG)op->data.stream.size};
+
+  int res =
+    WSARecv(s, &wsa_buf, 1, NULL, &flags, &op_data->ov, NULL);
+  if (res == SOCKET_ERROR)
+  {
+    int error = WSAGetLastError();
+    if (error != WSA_IO_PENDING)
+    {
+      free(op_data);
+      return map_winsock_error(error);
+    }
+  }
+
+  return FL_IO_E_NONE;
 }
 
 static fl_io_error_t iocp_recv_from(fl_io_context_t* ctx,

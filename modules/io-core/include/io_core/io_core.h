@@ -112,7 +112,12 @@ extern "C"
       struct
       {
         size_t bytes_transferred;
-      } transfer;
+      } file;
+
+      struct
+      {
+        size_t bytes_transferred;
+      } stream;
 
       struct
       {
