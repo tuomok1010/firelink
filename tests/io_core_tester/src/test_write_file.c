@@ -160,7 +160,7 @@ int test_write_file()
   TEST_ASSERT(err == FL_IO_E_NONE);
   TEST_ASSERT(completed_count == 1);
   TEST_ASSERT(completed_ops[0].result == FL_IO_E_NONE);
-  TEST_ASSERT(completed_ops[0].data.transfer.bytes_transferred ==
+  TEST_ASSERT(completed_ops[0].data.file.bytes_transferred ==
               strlen(data_str));
   TEST_ASSERT(*(int*)completed_ops[0].user_data ==
               user_data_test);
@@ -288,7 +288,7 @@ int test_write_file_multiple()
             "Completion %u: id=%d, result=%d, bytes=%u\n", i,
             *(int*)completed_ops[i].user_data,
             completed_ops[i].result,
-            completed_ops[i].data.transfer.bytes_transferred);
+            completed_ops[i].data.file.bytes_transferred);
 
     TEST_ASSERT(completed_ops[i].result == FL_IO_E_NONE);
 
@@ -299,7 +299,7 @@ int test_write_file_multiple()
     seen[id - 1] = true;
 
     // Verify bytes transferred
-    TEST_ASSERT(completed_ops[i].data.transfer.bytes_transferred ==
+    TEST_ASSERT(completed_ops[i].data.file.bytes_transferred ==
                 strlen(buffers[id - 1]));
 
     // Close handle
@@ -391,7 +391,7 @@ int test_write_file_offset()
   TEST_ASSERT(err == FL_IO_E_NONE);
   TEST_ASSERT(completed_count == 1);
   TEST_ASSERT(completed_ops[0].result == FL_IO_E_NONE);
-  TEST_ASSERT(completed_ops[0].data.transfer.bytes_transferred ==
+  TEST_ASSERT(completed_ops[0].data.file.bytes_transferred ==
               strlen(data_str));
   TEST_ASSERT(*(int*)completed_ops[0].user_data == user_data);
 
@@ -418,7 +418,7 @@ int test_write_file_offset()
   TEST_ASSERT(err == FL_IO_E_NONE);
   TEST_ASSERT(completed_count == 1);
   TEST_ASSERT(completed_ops[1].result == FL_IO_E_NONE);
-  TEST_ASSERT(completed_ops[1].data.transfer.bytes_transferred ==
+  TEST_ASSERT(completed_ops[1].data.file.bytes_transferred ==
               strlen(data_offset));
   TEST_ASSERT(*(int*)completed_ops[1].user_data ==
               user_data_offset);

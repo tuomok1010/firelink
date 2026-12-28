@@ -1,6 +1,7 @@
 #include "test_read_file.h"
 #include "test_write_file.h"
 #include "test_accept_connect.h"
+#include "test_send_recv.h"
 #include <stdio.h>
 
 int main(void)
@@ -12,6 +13,7 @@ int main(void)
   failures += test_write_file_multiple();
   failures += test_write_file_offset();
   failures += test_accept_connect();
+  failures += test_send_recv();
 
   if (failures == 0)
   {
