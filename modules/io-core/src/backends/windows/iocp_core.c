@@ -207,8 +207,18 @@ static fl_io_error_t iocp_poll(fl_io_context_t* ctx,
   iocp_backend_data_t* data =
     (iocp_backend_data_t*)ctx->backend_data;
 
+  if (capacity == 0)
+  {
+    return FL_IO_E_UNKNOWN;
+  }
+
   LPOVERLAPPED_ENTRY entries =
     (LPOVERLAPPED_ENTRY)calloc(capacity, sizeof(*entries));
+
+  if (entries == NULL)
+  {
+    return FL_IO_E_UNKNOWN;
+  }
 
   ULONG removed = 0;
   BOOL res = GetQueuedCompletionStatusEx(
@@ -414,7 +424,7 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
     {
       completion->result = map_win_ntstatus((int)ov->Internal);
 
-      completion->data.file.bytes_transferred =
+      completion->data.stream.bytes_transferred =
         entry->dwNumberOfBytesTransferred;
     }
     break;
@@ -561,6 +571,20 @@ static fl_io_error_t iocp_accept(fl_io_context_t* ctx,
     return map_winsock_error(err);
   }
 
+  // Associate accep socket with the IO completion port
+  HANDLE res = CreateIoCompletionPort(
+    (HANDLE)op_data->data.accept.accept_socket,
+    ((iocp_backend_data_t*)ctx->backend_data)->iocp_handle,
+    (ULONG_PTR)op_data->data.accept.accept_socket, 0);
+
+  if (res == NULL)
+  {
+    DWORD err = GetLastError();
+    closesocket(op_data->data.accept.accept_socket);
+    free(op_data);
+    return map_win_sys_error(err);
+  }
+
   DWORD bytes_received = ULONG_MAX;
   if (lpfn_accept_ex(s, op_data->data.accept.accept_socket,
                      op_data->data.accept.address_buffer, 0,
@@ -575,20 +599,6 @@ static fl_io_error_t iocp_accept(fl_io_context_t* ctx,
       free(op_data);
       return map_winsock_error(error);
     }
-  }
-
-  // Associate accep socket with the IO completion port
-  HANDLE res = CreateIoCompletionPort(
-    (HANDLE)op_data->data.accept.accept_socket,
-    ((iocp_backend_data_t*)ctx->backend_data)->iocp_handle,
-    (ULONG_PTR)op_data->data.accept.accept_socket, 0);
-
-  if (res == NULL)
-  {
-    DWORD err = GetLastError();
-    closesocket(op_data->data.accept.accept_socket);
-    free(op_data);
-    return map_win_sys_error(err);
   }
 
   return FL_IO_E_NONE;
@@ -823,6 +833,7 @@ static fl_io_error_t init_winsock(void)
   }
   else if (wsa_data.wVersion != winsock_version_requested)
   {
+    WSACleanup();
     return FL_IO_E_NOT_SUPPORTED;
   }
 
@@ -903,7 +914,7 @@ static fl_io_error_t iocp_process_accept_addresses(
       *peer_port =
         ntohs(((struct sockaddr_in*)peer_addr_ptr)->sin_port);
     }
-    else if (local_addr_ptr->sa_family == AF_INET6)
+    else if (peer_addr_ptr->sa_family == AF_INET6)
     {
       if (inet_ntop(
             AF_INET6,
