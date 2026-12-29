@@ -104,9 +104,9 @@ static void CloseSocket(FL_Socket s)
 
 #elif defined(__linux__)
 static fl_io_backend_t backend = FL_IO_BACKEND_IO_URING;
-static FL_Socket OpenListeningSocket()
+static FL_Socket OpenReceivingSocket()
 {
-  int s = socket(AF_INET, SOCK_STREAM, 0);
+  int s = socket(AF_INET, SOCK_DGRAM, 0);
   if (s == -1)
   {
     int err = errno;
@@ -126,7 +126,7 @@ static FL_Socket OpenListeningSocket()
 
   struct sockaddr_in addr;
   addr.sin_family = AF_INET;
-  addr.sin_port = htons(LISTENING_PORT);
+  addr.sin_port = htons(RECEIVING_PORT);
   addr.sin_addr.s_addr = htonl(INADDR_ANY);
 
   if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) != 0)
@@ -137,20 +137,12 @@ static FL_Socket OpenListeningSocket()
     return FL_INVALID_SOCKET;
   }
 
-  if (listen(s, 5) != 0)
-  {
-    int err = errno;
-    fprintf(stderr, "listen() error %d\n", err);
-    close(s);
-    return FL_INVALID_SOCKET;
-  }
-
   return s;
 }
 
-static FL_Socket OpenConnectingSocket()
+static FL_Socket OpenSendingSocket()
 {
-  int s = socket(AF_INET, SOCK_STREAM, 0);
+  int s = socket(AF_INET, SOCK_DGRAM, 0);
   if (s == -1)
   {
     int err = errno;
@@ -253,7 +245,6 @@ int test_send_to_recv_from()
   ops[1].type = FL_IO_OP_RECV_FROM;
   ops[1].handle = (void*)(uintptr_t)receiving_socket;
   ops[1].user_data = (void*)&user_datas[1];
-  ops[1].data.connect.address.family = FL_IO_AF_INET;
   ops[1].data.datagram.buffer = recv_buffer;
   ops[1].data.datagram.size = sizeof(recv_buffer);
 
