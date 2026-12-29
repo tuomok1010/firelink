@@ -74,6 +74,9 @@ static fl_io_error_t
 iocp_address_to_native(const fl_socket_address_t* src,
                        struct sockaddr_storage* dst,
                        socklen_t* dst_len);
+static fl_io_error_t
+iocp_address_from_native(const struct sockaddr_storage* src,
+                         fl_socket_address_t* dst);
 
 // Extented socket functions
 static LPFN_ACCEPTEX lpfn_accept_ex;
@@ -104,6 +107,12 @@ typedef struct
     {
       struct sockaddr_storage dst;
     } connect;
+
+    struct
+    {
+      struct sockaddr_storage addr;
+      socklen_t addr_len;
+    } datagram;
 
   } data;
 } iocp_op_data_t;
@@ -416,7 +425,14 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
 
     case FL_IO_OP_SEND_TO:
     {
-      // TODO: implement
+      completion->result = map_win_ntstatus((int)ov->Internal);
+      if (completion->result != FL_IO_E_NONE)
+      {
+        break;
+      }
+
+      completion->data.stream.bytes_transferred =
+        entry->dwNumberOfBytesTransferred;
     }
     break;
 
@@ -429,10 +445,26 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
     }
     break;
 
+    case FL_IO_OP_RECV_FROM:
+    {
+      completion->result = map_win_ntstatus((int)ov->Internal);
+
+      completion->data.stream.bytes_transferred =
+        entry->dwNumberOfBytesTransferred;
+
+      completion->result = iocp_address_from_native(
+        &op_data->data.datagram.addr,
+        &op_data->op->data.datagram.address);
+    }
+    break;
+
     default:
       break;
   }
 
+  // Free backend specific operation data.
+  // The fl_io_operation_t* op -field will remain valid (user
+  // owns it).
   free(op_data);
 }
 
@@ -682,7 +714,46 @@ static fl_io_error_t iocp_send(fl_io_context_t* ctx,
 static fl_io_error_t iocp_send_to(fl_io_context_t* ctx,
                                   fl_io_operation_t* op)
 {
-  return FL_IO_E_UNKNOWN;
+  iocp_op_data_t* op_data =
+    (iocp_op_data_t*)calloc(1, sizeof(*op_data));
+
+  if (op_data == NULL)
+    return FL_IO_E_UNKNOWN;
+
+  op_data->op = op;
+  op_data->data.datagram.addr_len =
+    sizeof(struct sockaddr_storage);
+
+  fl_io_error_t err = iocp_address_to_native(
+    &op->data.datagram.address, &op_data->data.datagram.addr,
+    &op_data->data.datagram.addr_len);
+  if (err != FL_IO_E_NONE)
+  {
+    free(op_data);
+    return err;
+  }
+
+  SOCKET s = (SOCKET)(uintptr_t)op->handle;
+  DWORD flags = 0;
+  WSABUF wsa_buf = {.buf = op->data.datagram.buffer,
+                    .len = op->data.datagram.size};
+
+  int res = WSASendTo(s, &wsa_buf, 1, NULL, flags,
+                      (PSOCKADDR)&op_data->data.datagram.addr,
+                      op_data->data.datagram.addr_len,
+                      &op_data->ov, NULL);
+
+  if (res == SOCKET_ERROR)
+  {
+    int error = WSAGetLastError();
+    if (error != WSA_IO_PENDING)
+    {
+      free(op_data);
+      return map_winsock_error(error);
+    }
+  }
+
+  return FL_IO_E_NONE;
 }
 
 static fl_io_error_t iocp_recv(fl_io_context_t* ctx,
@@ -719,7 +790,37 @@ static fl_io_error_t iocp_recv(fl_io_context_t* ctx,
 static fl_io_error_t iocp_recv_from(fl_io_context_t* ctx,
                                     fl_io_operation_t* op)
 {
-  return FL_IO_E_UNKNOWN;
+  iocp_op_data_t* op_data =
+    (iocp_op_data_t*)calloc(1, sizeof(*op_data));
+
+  if (op_data == NULL)
+    return FL_IO_E_UNKNOWN;
+
+  op_data->op = op;
+  op_data->data.datagram.addr_len =
+    sizeof(struct sockaddr_storage);
+
+  SOCKET s = (SOCKET)(uintptr_t)op->handle;
+  DWORD flags = 0;
+  WSABUF wsa_buf = {.buf = op->data.datagram.buffer,
+                    .len = op->data.datagram.size};
+
+  int res = WSARecvFrom(
+    s, &wsa_buf, 1, NULL, &flags,
+    (LPSOCKADDR)&op_data->data.datagram.addr,
+    &op_data->data.datagram.addr_len, &op_data->ov, NULL);
+
+  if (res == SOCKET_ERROR)
+  {
+    int error = WSAGetLastError();
+    if (error != WSA_IO_PENDING)
+    {
+      free(op_data);
+      return map_winsock_error(error);
+    }
+  }
+
+  return FL_IO_E_NONE;
 }
 
 static fl_io_error_t iocp_disconnect(fl_io_context_t* ctx,
@@ -963,6 +1064,50 @@ iocp_address_to_native(const fl_socket_address_t* src,
       addr->sin6_port = htons(src->port);
       memcpy(&addr->sin6_addr, src->ip.ipv6, 16);
       *dst_len = sizeof(*addr);
+      return FL_IO_E_NONE;
+    }
+
+    default:
+      return FL_IO_E_ADDRESS_FAMILY_NOT_SUPPORTED;
+  }
+}
+
+static fl_io_error_t
+iocp_address_from_native(const struct sockaddr_storage* src,
+                         fl_socket_address_t* dst)
+{
+  if (src == NULL || dst == NULL)
+    return FL_IO_E_INVALID_ARGUMENT;
+
+  memset(dst, 0, sizeof(*dst));
+
+  switch (src->ss_family)
+  {
+    case AF_INET:
+    {
+      const struct sockaddr_in* addr =
+        (const struct sockaddr_in*)src;
+
+      dst->family = FL_IO_AF_INET;
+      dst->port = ntohs(addr->sin_port);
+
+      memcpy(dst->ip.ipv4, &addr->sin_addr,
+             sizeof(dst->ip.ipv4));
+
+      return FL_IO_E_NONE;
+    }
+
+    case AF_INET6:
+    {
+      const struct sockaddr_in6* addr =
+        (const struct sockaddr_in6*)src;
+
+      dst->family = FL_IO_AF_INET6;
+      dst->port = ntohs(addr->sin6_port);
+
+      memcpy(dst->ip.ipv6, &addr->sin6_addr,
+             sizeof(dst->ip.ipv6));
+
       return FL_IO_E_NONE;
     }
 

@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <string.h>
 
-#define LISTENING_PORT (65000U)  // Port for listening socket
+#define LISTENING_PORT (65000U) // Port for listening socket
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -56,6 +56,16 @@ static FL_Socket OpenListeningSocket()
     return FL_INVALID_SOCKET;
   }
 
+  int opt = 1;
+  if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &opt,
+                 sizeof(opt)) == -1)
+  {
+    int err = errno;
+    fprintf(stderr, "setsockopt error %d\n", err);
+    closesocket(s);
+    return FL_INVALID_SOCKET;
+  }
+
   struct sockaddr_in addr;
   addr.sin_family = AF_INET;
   addr.sin_port = htons(LISTENING_PORT);
@@ -93,7 +103,7 @@ static FL_Socket OpenConnectingSocket()
 
   struct sockaddr_in addr;
   addr.sin_family = AF_INET;
-  addr.sin_port = htons(CONNECTING_PORT);
+  addr.sin_port = htons(0);
   addr.sin_addr.S_un.S_addr = htonl(INADDR_LOOPBACK);
 
   if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) != 0)

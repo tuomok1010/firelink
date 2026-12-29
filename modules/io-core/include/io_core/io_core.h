@@ -121,6 +121,11 @@ extern "C"
 
       struct
       {
+        size_t bytes_transferred;
+      } datagram;
+
+      struct
+      {
         void* socket;
       } accept;
 
