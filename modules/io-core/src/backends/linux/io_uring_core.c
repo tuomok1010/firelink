@@ -408,11 +408,11 @@ io_uring_process_completion(const struct io_uring_cqe* cqe,
     case FL_IO_OP_READ:
     case FL_IO_OP_WRITE:
     {
-      completion->data.transfer.bytes_transferred = cqe->res;
+      completion->data.file.bytes_transferred = cqe->res;
       if (cqe->res < 0)
       {
         completion->result = map_errno(-cqe->res);
-        completion->data.transfer.bytes_transferred = 0;
+        completion->data.file.bytes_transferred = 0;
       }
     }
     break;
