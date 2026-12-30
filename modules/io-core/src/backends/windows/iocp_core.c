@@ -92,7 +92,8 @@ typedef struct
 typedef struct
 {
   OVERLAPPED ov;
-  fl_io_operation_t* op;
+  fl_io_op_type_t op_type;
+  void* user_data;
 
   union
   {
@@ -269,10 +270,10 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
           (unsigned long)entry->dwNumberOfBytesTransferred);
 
   iocp_op_data_t* op_data = (iocp_op_data_t*)ov;
-  completion->type = op_data->op->type;
-  completion->user_data = op_data->op->user_data;
+  completion->type = op_data->op_type;
+  completion->user_data = op_data->user_data;
 
-  switch (op_data->op->type)
+  switch (op_data->op_type)
   {
     case FL_IO_OP_READ:
     {
@@ -305,7 +306,7 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
     case FL_IO_OP_ACCEPT:
     {
       SOCKET listening_socket =
-        (SOCKET)(uintptr_t)op_data->op->handle;
+        (SOCKET)(uintptr_t)entry->lpCompletionKey;
       SOCKET accept_socket = op_data->data.accept.accept_socket;
 
       completion->result = map_win_ntstatus((int)ov->Internal);
@@ -358,7 +359,7 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
     case FL_IO_OP_CONNECT:
     {
       SOCKET connecting_socket =
-        (SOCKET)(uintptr_t)op_data->op->handle;
+        (SOCKET)(uintptr_t)entry->lpCompletionKey;
 
       completion->result = map_win_ntstatus((int)ov->Internal);
       if (completion->result != FL_IO_E_NONE)
@@ -454,7 +455,7 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
 
       completion->result = iocp_address_from_native(
         &op_data->data.datagram.addr,
-        &op_data->op->data.datagram.address);
+        &completion->data.datagram.address);
     }
     break;
 
@@ -523,7 +524,8 @@ static fl_io_error_t iocp_read_file(fl_io_context_t* ctx,
   if (op_data == NULL)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
   op_data->ov.Offset =
     (DWORD)(op->data.file.offset & 0xFFFFFFFFULL);
   op_data->ov.OffsetHigh = (DWORD)(op->data.file.offset >> 32);
@@ -551,7 +553,8 @@ static fl_io_error_t iocp_write_file(fl_io_context_t* ctx,
   if (op_data == NULL)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
   op_data->ov.Offset =
     (DWORD)(op->data.file.offset & 0xFFFFFFFFULL);
   op_data->ov.OffsetHigh = (DWORD)(op->data.file.offset >> 32);
@@ -578,7 +581,8 @@ static fl_io_error_t iocp_accept(fl_io_context_t* ctx,
   if (op_data == NULL)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
 
   SOCKET s = (SOCKET)(uintptr_t)op->handle;
   WSAPROTOCOL_INFOW info;
@@ -603,7 +607,7 @@ static fl_io_error_t iocp_accept(fl_io_context_t* ctx,
     return map_winsock_error(err);
   }
 
-  // Associate accep socket with the IO completion port
+  // Associate accept socket with the IO completion port
   HANDLE res = CreateIoCompletionPort(
     (HANDLE)op_data->data.accept.accept_socket,
     ((iocp_backend_data_t*)ctx->backend_data)->iocp_handle,
@@ -645,7 +649,8 @@ static fl_io_error_t iocp_connect(fl_io_context_t* ctx,
   if (op_data == NULL)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
 
   socklen_t sock_len = sizeof(struct sockaddr_storage);
   fl_io_error_t err = iocp_address_to_native(
@@ -688,7 +693,8 @@ static fl_io_error_t iocp_send(fl_io_context_t* ctx,
   if (op_data == NULL)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
 
   SOCKET s = (SOCKET)(uintptr_t)op->handle;
   DWORD flags = 0;
@@ -720,7 +726,8 @@ static fl_io_error_t iocp_send_to(fl_io_context_t* ctx,
   if (op_data == NULL)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
   op_data->data.datagram.addr_len =
     sizeof(struct sockaddr_storage);
 
@@ -765,7 +772,8 @@ static fl_io_error_t iocp_recv(fl_io_context_t* ctx,
   if (op_data == NULL)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
 
   SOCKET s = (SOCKET)(uintptr_t)op->handle;
   DWORD flags = 0;
@@ -796,7 +804,8 @@ static fl_io_error_t iocp_recv_from(fl_io_context_t* ctx,
   if (op_data == NULL)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
   op_data->data.datagram.addr_len =
     sizeof(struct sockaddr_storage);
 

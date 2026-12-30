@@ -309,18 +309,18 @@ int test_send_to_recv_from()
         strlen(send_buffer));
       TEST_ASSERT(memcmp(recv_buffer, send_buffer,
                          sizeof(recv_buffer)) == 0);
-      TEST_ASSERT(memcmp(ops[1].data.datagram.address.ip.ipv4,
+      TEST_ASSERT(memcmp(completed_ops[i].data.datagram.address.ip.ipv4,
                          ops[0].data.datagram.address.ip.ipv4,
                          4) == 0);
 
       fprintf(stdout,
               "received %d bytes from %d.%d.%d.%d:%d: %s\n",
               completed_ops[i].data.stream.bytes_transferred,
-              ops[1].data.datagram.address.ip.ipv4[0],
-              ops[1].data.datagram.address.ip.ipv4[1],
-              ops[1].data.datagram.address.ip.ipv4[2],
-              ops[1].data.datagram.address.ip.ipv4[3],
-              ops[1].data.datagram.address.port, recv_buffer);
+              completed_ops[i].data.datagram.address.ip.ipv4[0],
+              completed_ops[i].data.datagram.address.ip.ipv4[1],
+              completed_ops[i].data.datagram.address.ip.ipv4[2],
+              completed_ops[i].data.datagram.address.ip.ipv4[3],
+              completed_ops[i].data.datagram.address.port, recv_buffer);
     }
   }
 

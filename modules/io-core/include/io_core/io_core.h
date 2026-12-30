@@ -122,6 +122,7 @@ extern "C"
       struct
       {
         size_t bytes_transferred;
+        fl_socket_address_t address;
       } datagram;
 
       struct
