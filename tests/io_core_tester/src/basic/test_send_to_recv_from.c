@@ -1,12 +1,14 @@
 #include "io_core/io_core.h"
 #include "io_core/io_error.h"
+#include "test_send_to_recv_from.h"
 
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
 
-#define LISTENING_PORT (65000U) // Port for listening socket
+#define RECEIVING_PORT                                         \
+  (65000U) // Port that the receiver is bound to
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -44,9 +46,9 @@ typedef int FL_Socket;
 
 #ifdef _WIN32
 static fl_io_backend_t backend = FL_IO_BACKEND_IOCP;
-static FL_Socket OpenListeningSocket()
+static FL_Socket OpenReceivingSocket()
 {
-  SOCKET s = WSASocketW(AF_INET, SOCK_STREAM, 0, NULL, 0,
+  SOCKET s = WSASocketW(AF_INET, SOCK_DGRAM, 0, NULL, 0,
                         WSA_FLAG_OVERLAPPED);
   if (s == INVALID_SOCKET)
   {
@@ -67,7 +69,7 @@ static FL_Socket OpenListeningSocket()
 
   struct sockaddr_in addr;
   addr.sin_family = AF_INET;
-  addr.sin_port = htons(LISTENING_PORT);
+  addr.sin_port = htons(RECEIVING_PORT);
   addr.sin_addr.S_un.S_addr = htonl(INADDR_ANY);
 
   if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) != 0)
@@ -78,38 +80,17 @@ static FL_Socket OpenListeningSocket()
     return FL_INVALID_SOCKET;
   }
 
-  if (listen(s, 5) != 0)
-  {
-    DWORD err = WSAGetLastError();
-    fprintf(stderr, "listen() error %lu\n", err);
-    closesocket(s);
-    return FL_INVALID_SOCKET;
-  }
-
   return s;
 }
 
-static FL_Socket OpenConnectingSocket()
+static FL_Socket OpenSendingSocket()
 {
-  SOCKET s = WSASocketW(AF_INET, SOCK_STREAM, 0, NULL, 0,
+  SOCKET s = WSASocketW(AF_INET, SOCK_DGRAM, 0, NULL, 0,
                         WSA_FLAG_OVERLAPPED);
   if (s == INVALID_SOCKET)
   {
     DWORD err = WSAGetLastError();
     fprintf(stderr, "WSASocketW() error %lu\n", err);
-    return FL_INVALID_SOCKET;
-  }
-
-  struct sockaddr_in addr;
-  addr.sin_family = AF_INET;
-  addr.sin_port = htons(0);
-  addr.sin_addr.S_un.S_addr = htonl(INADDR_LOOPBACK);
-
-  if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) != 0)
-  {
-    DWORD err = WSAGetLastError();
-    fprintf(stderr, "bind() error %lu\n", err);
-    closesocket(s);
     return FL_INVALID_SOCKET;
   }
 
@@ -123,9 +104,9 @@ static void CloseSocket(FL_Socket s)
 
 #elif defined(__linux__)
 static fl_io_backend_t backend = FL_IO_BACKEND_IO_URING;
-static FL_Socket OpenListeningSocket()
+static FL_Socket OpenReceivingSocket()
 {
-  int s = socket(AF_INET, SOCK_STREAM, 0);
+  int s = socket(AF_INET, SOCK_DGRAM, 0);
   if (s == -1)
   {
     int err = errno;
@@ -145,7 +126,7 @@ static FL_Socket OpenListeningSocket()
 
   struct sockaddr_in addr;
   addr.sin_family = AF_INET;
-  addr.sin_port = htons(LISTENING_PORT);
+  addr.sin_port = htons(RECEIVING_PORT);
   addr.sin_addr.s_addr = htonl(INADDR_ANY);
 
   if (bind(s, (struct sockaddr*)&addr, sizeof(addr)) != 0)
@@ -156,20 +137,12 @@ static FL_Socket OpenListeningSocket()
     return FL_INVALID_SOCKET;
   }
 
-  if (listen(s, 5) != 0)
-  {
-    int err = errno;
-    fprintf(stderr, "listen() error %d\n", err);
-    close(s);
-    return FL_INVALID_SOCKET;
-  }
-
   return s;
 }
 
-static FL_Socket OpenConnectingSocket()
+static FL_Socket OpenSendingSocket()
 {
-  int s = socket(AF_INET, SOCK_STREAM, 0);
+  int s = socket(AF_INET, SOCK_DGRAM, 0);
   if (s == -1)
   {
     int err = errno;
@@ -199,7 +172,7 @@ static void CloseSocket(FL_Socket s)
 }
 #endif
 
-int test_accept_connect()
+int test_send_to_recv_from()
 {
   // Initialize return value to 1(Failure)
   int result = 1;
@@ -207,22 +180,13 @@ int test_accept_connect()
   // Initialize error
   fl_io_error_t err = FL_IO_E_NONE;
 
-  // Socket handle
-  FL_Socket listening_socket = FL_INVALID_SOCKET;
-  FL_Socket connecting_socket = FL_INVALID_SOCKET;
+  // Socket handles
+  FL_Socket receiving_socket = FL_INVALID_SOCKET;
+  FL_Socket sending_socket = FL_INVALID_SOCKET;
 
   // Test user data for the operations
   bool seen[2] = {false, false};
-  int user_datas[2] = {1, 2}; // 1 = accept, 2 = connect
-
-  // Buffers for data
-  char buffers[2][512];
-  memset(buffers[0], 0, 512);
-  memset(buffers[1], 0, 512);
-
-  // Operations (must remain valid until IO completion
-  fl_io_operation_t ops[2];
-  memset(ops, 0, sizeof(ops));
+  int user_datas[2] = {1, 2}; // 1 = send_to, 2 = recv_from
 
   // Storage for completed operations
   int total_completed = 0;
@@ -236,47 +200,79 @@ int test_accept_connect()
   ctx = io_create(backend);
   TEST_ASSERT(ctx != NULL);
 
-  // Open listening socket
-  listening_socket = OpenListeningSocket();
-  TEST_ASSERT(listening_socket != FL_INVALID_SOCKET);
+  // Open receiving socket
+  receiving_socket = OpenReceivingSocket();
+  TEST_ASSERT(receiving_socket != FL_INVALID_SOCKET);
 
-  // Open connecting socket
-  connecting_socket = OpenConnectingSocket();
-  TEST_ASSERT(connecting_socket != FL_INVALID_SOCKET);
+  // Open sending socket
+  sending_socket = OpenSendingSocket();
+  TEST_ASSERT(sending_socket != FL_INVALID_SOCKET);
 
-  // Associate listening socket with IO context
-  err = io_associate(ctx, (void*)(uintptr_t)listening_socket);
+  // Associate receiving socket with IO context
+  err = io_associate(ctx, (void*)(uintptr_t)receiving_socket);
   TEST_ASSERT(err == FL_IO_E_NONE);
 
-  // Associate connecting socket with IO context
-  err = io_associate(ctx, (void*)(uintptr_t)connecting_socket);
+  // Associate sending socket with IO context
+  err = io_associate(ctx, (void*)(uintptr_t)sending_socket);
   TEST_ASSERT(err == FL_IO_E_NONE);
 
-  // Create IO operation for accept
-  ops[0].type = FL_IO_OP_ACCEPT;
-  ops[0].handle = (void*)(uintptr_t)listening_socket;
-  ops[0].user_data = (void*)&user_datas[0];
+  // Buffers for sending and receiving
+  char send_buffer[512];
+  char recv_buffer[512];
+  memset(send_buffer, 0, 512);
+  memset(recv_buffer, 0, 512);
 
-  // Create IO operation for connect
-  ops[1].type = FL_IO_OP_CONNECT;
-  ops[1].handle = (void*)(uintptr_t)connecting_socket;
-  ops[1].user_data = (void*)&user_datas[1];
-  ops[1].data.connect.address.family = FL_IO_AF_INET;
-  ops[1].data.connect.address.port = 65000;
-  ops[1].data.connect.address.ip.ipv4[0] = 127;
-  ops[1].data.connect.address.ip.ipv4[1] = 0;
-  ops[1].data.connect.address.ip.ipv4[2] = 0;
-  ops[1].data.connect.address.ip.ipv4[3] = 1;
+  snprintf(send_buffer, sizeof(send_buffer), "test");
 
-  // Submit accept operation
-  err = io_submit(ctx, &ops[0]);
-  TEST_ASSERT(err == FL_IO_E_NONE);
+  fl_socket_address_t dst_addr;
+  memset(&dst_addr, 0, sizeof(dst_addr));
+  dst_addr.family = FL_IO_AF_INET;
+  dst_addr.port = RECEIVING_PORT;
+  dst_addr.ip.ipv4[0] = 127;
+  dst_addr.ip.ipv4[1] = 0;
+  dst_addr.ip.ipv4[2] = 0;
+  dst_addr.ip.ipv4[3] = 1;
 
-  // Submit connect operation
-  err = io_submit(ctx, &ops[1]);
-  TEST_ASSERT(err == FL_IO_E_NONE);
+  // Create IO operation for send_to NOTE: scoping in order to
+  // test io_operation_t lifetime
+  {
+    fl_io_operation_t send_to_operation;
+    memset(&send_to_operation, 0, sizeof(send_to_operation));
 
-  // Poll for completions
+    send_to_operation.type = FL_IO_OP_SEND_TO;
+    send_to_operation.handle = (void*)(uintptr_t)sending_socket;
+    send_to_operation.user_data = (void*)&user_datas[0];
+    send_to_operation.data.datagram.buffer = send_buffer;
+    send_to_operation.data.datagram.size = strlen(send_buffer);
+    memcpy(&send_to_operation.data.datagram.address, &dst_addr,
+           sizeof(send_to_operation.data.datagram.address));
+
+    // Submit send to operation
+    err = io_submit(ctx, &send_to_operation);
+    TEST_ASSERT(err == FL_IO_E_NONE);
+  }
+
+  // Create IO operation for recv_from NOTE: scoping in order to
+  // test io_operation_t lifetime
+  {
+    fl_io_operation_t recv_from_operation;
+    memset(&recv_from_operation, 0,
+           sizeof(recv_from_operation));
+
+    recv_from_operation.type = FL_IO_OP_RECV_FROM;
+    recv_from_operation.handle =
+      (void*)(uintptr_t)receiving_socket;
+    recv_from_operation.user_data = (void*)&user_datas[1];
+    recv_from_operation.data.datagram.buffer = recv_buffer;
+    recv_from_operation.data.datagram.size =
+      sizeof(recv_buffer);
+
+    // Submit recv from operation
+    err = io_submit(ctx, &recv_from_operation);
+    TEST_ASSERT(err == FL_IO_E_NONE);
+  }
+
+  // Wait for operations to complete
   while (total_completed < 2)
   {
     int count = 0;
@@ -302,19 +298,38 @@ int test_accept_connect()
 
     // Verify correct user_data
     int id = *(int*)completed_ops[i].user_data;
-    TEST_ASSERT(id >= 1 && id <= 2);
+    TEST_ASSERT(id >= 1 && id <= 4);
     TEST_ASSERT(!seen[id - 1]);
     seen[id - 1] = true;
 
-    // Accept operation
+    // Send to operation
     if (id == 1)
     {
-      fprintf(stdout, "accept op done\n");
+      TEST_ASSERT(
+        completed_ops[i].data.datagram.bytes_transferred ==
+        strlen(send_buffer));
     }
-    // Connect operation
+    // Recv from operation
     else if (id == 2)
     {
-      fprintf(stdout, "connect op done\n");
+      TEST_ASSERT(
+        completed_ops[i].data.datagram.bytes_transferred ==
+        strlen(send_buffer));
+      TEST_ASSERT(memcmp(recv_buffer, send_buffer,
+                         sizeof(recv_buffer)) == 0);
+      TEST_ASSERT(
+        memcmp(completed_ops[i].data.datagram.address.ip.ipv4,
+               dst_addr.ip.ipv4, 4) == 0);
+
+      fprintf(stdout,
+              "received %d bytes from %d.%d.%d.%d:%d: %s\n",
+              completed_ops[i].data.datagram.bytes_transferred,
+              completed_ops[i].data.datagram.address.ip.ipv4[0],
+              completed_ops[i].data.datagram.address.ip.ipv4[1],
+              completed_ops[i].data.datagram.address.ip.ipv4[2],
+              completed_ops[i].data.datagram.address.ip.ipv4[3],
+              completed_ops[i].data.datagram.address.port,
+              recv_buffer);
     }
   }
 
@@ -322,10 +337,10 @@ int test_accept_connect()
   result = 0;
 
 cleanup:
-  if (listening_socket != FL_INVALID_SOCKET)
-    CloseSocket(listening_socket);
-  if (connecting_socket != FL_INVALID_SOCKET)
-    CloseSocket(connecting_socket);
+  if (receiving_socket != FL_INVALID_SOCKET)
+    CloseSocket(receiving_socket);
+  if (sending_socket != FL_INVALID_SOCKET)
+    CloseSocket(sending_socket);
   if (ctx != NULL)
     io_destroy(ctx);
   return result;

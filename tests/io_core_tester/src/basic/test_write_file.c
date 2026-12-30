@@ -38,7 +38,7 @@ static FL_FileHandle GetFileHandle(const char* file)
 {
   fprintf(stdout, "Opening file %s\n", file);
   FL_FileHandle h = CreateFileA(
-    file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+    file, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
     FILE_FLAG_OVERLAPPED, // required for IOCP
     NULL);
 
@@ -62,13 +62,15 @@ static fl_io_backend_t backend = FL_IO_BACKEND_IO_URING;
 static FL_FileHandle GetFileHandle(const char* file)
 {
   fprintf(stdout, "Opening file %s\n", file);
-  FL_FileHandle h = open(file, O_RDONLY);
+  FL_FileHandle h =
+    open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
   if (h < 0)
   {
     int err = errno;
     fprintf(stderr, "open() error %d\n", err);
     return FL_INVALID_FILE_HANDLE;
   }
+
   return h;
 }
 
@@ -78,7 +80,28 @@ static void CloseFileHandle(FL_FileHandle handle)
 }
 #endif
 
-int test_read_file()
+static int verify_file_contents(const char* path,
+                                const void* expected,
+                                size_t expected_size)
+{
+  FILE* file = fopen(path, "rb");
+
+  if (!file)
+    return 0;
+
+  unsigned char buffer[512];
+
+  size_t bytes_read = fread(buffer, 1, sizeof(buffer), file);
+
+  fclose(file);
+
+  if (bytes_read != expected_size)
+    return 0;
+
+  return memcmp(buffer, expected, expected_size) == 0;
+}
+
+int test_write_file()
 {
   // Initialize return value to 1(Failure)
   int result = 1;
@@ -92,9 +115,8 @@ int test_read_file()
   // Test user data for the operation
   int user_data_test = 1234;
 
-  // Buffer for file content
-  char buffer[512];
-  memset(buffer, 0, sizeof(buffer));
+  // Data to write
+  const char* data_str = "test\ntest";
 
   // Storage for completed operations
   int completed_count = 0;
@@ -105,8 +127,7 @@ int test_read_file()
   fl_io_context_t* ctx = NULL;
 
   // Open file
-  h_file_1 =
-    GetFileHandle("../../../../resources/test_file_1.txt");
+  h_file_1 = GetFileHandle("test_write_file_1.txt");
   TEST_ASSERT(h_file_1 != FL_INVALID_FILE_HANDLE);
 
   // Create IO context
@@ -118,17 +139,19 @@ int test_read_file()
   TEST_ASSERT(err == FL_IO_E_NONE);
 
   // Create IO operation
-  fl_io_operation_t op;
-  memset(&op, 0, sizeof(op));
-  op.type = FL_IO_OP_READ;
-  op.handle = (void*)(uintptr_t)h_file_1;
-  op.data.file.buffer = buffer;
-  op.data.file.size = sizeof(buffer);
-  op.user_data = (void*)&user_data_test;
+  {
+    fl_io_operation_t op;
+    memset(&op, 0, sizeof(op));
+    op.type = FL_IO_OP_WRITE;
+    op.handle = (void*)(uintptr_t)h_file_1;
+    op.data.file.buffer = (void*)data_str;
+    op.data.file.size = strlen(data_str);
+    op.user_data = (void*)&user_data_test;
 
-  // Submit operation
-  err = io_submit(ctx, &op);
-  TEST_ASSERT(err == FL_IO_E_NONE);
+    // Submit operation
+    err = io_submit(ctx, &op);
+    TEST_ASSERT(err == FL_IO_E_NONE);
+  }
 
   // Poll for completion(s)
   err =
@@ -139,10 +162,18 @@ int test_read_file()
   TEST_ASSERT(err == FL_IO_E_NONE);
   TEST_ASSERT(completed_count == 1);
   TEST_ASSERT(completed_ops[0].result == FL_IO_E_NONE);
-  TEST_ASSERT(completed_ops[0].data.file.bytes_transferred == 15);
+  TEST_ASSERT(completed_ops[0].data.file.bytes_transferred ==
+              strlen(data_str));
   TEST_ASSERT(*(int*)completed_ops[0].user_data ==
               user_data_test);
-  TEST_ASSERT(strcmp(buffer, "Hello Firelink!") == 0);
+
+  // Close file
+  CloseFileHandle(h_file_1);
+  h_file_1 = FL_INVALID_FILE_HANDLE;
+
+  // Verify file content
+  TEST_ASSERT(verify_file_contents("test_write_file_1.txt",
+                                   data_str, strlen(data_str)));
 
   // Assign 0 (Success) ro return value
   result = 0;
@@ -155,7 +186,7 @@ cleanup:
   return result;
 }
 
-int test_read_file_multiple()
+int test_write_file_multiple()
 {
   // Initialize return value to 1(Failure)
   int result = 1;
@@ -169,9 +200,9 @@ int test_read_file_multiple()
                               FL_INVALID_FILE_HANDLE};
 
   // File paths
-  char paths[3][64] = {"../../../../resources/test_file_1.txt",
-                       "../../../../resources/test_file_2.txt",
-                       "../../../../resources/test_file_3.txt"};
+  char paths[3][64] = {"test_write_file_multiple_1.txt",
+                       "test_write_file_multiple_2.txt",
+                       "test_write_file_multiple_3.txt"};
 
   // Test user data for the operations
   bool seen[3] = {false, false, false};
@@ -183,9 +214,12 @@ int test_read_file_multiple()
   memset(buffers[1], 0, 512);
   memset(buffers[2], 0xCC, 512);
 
-  // Operations (must remain valid until IO completion
-  fl_io_operation_t ops[3];
-  memset(ops, 0, sizeof(ops));
+  snprintf(buffers[0], sizeof(buffers[0]), "%s",
+           "test write 1");
+  snprintf(buffers[1], sizeof(buffers[1]), "%s",
+           "test write 2");
+  snprintf(buffers[2], sizeof(buffers[2]), "%s",
+           "test write 3");
 
   // Completed operations
   int total_completed = 0;
@@ -209,19 +243,17 @@ int test_read_file_multiple()
     err = io_associate(ctx, (void*)(uintptr_t)h_files[i]);
     TEST_ASSERT(err == FL_IO_E_NONE);
 
-    // Fill operation data
-    ops[i].type = FL_IO_OP_READ;
-    ops[i].handle = (void*)(uintptr_t)h_files[i];
-    ops[i].data.file.buffer = buffers[i];
-    ops[i].data.file.size = sizeof(buffers[i]);
-    ops[i].user_data = (void*)&user_datas[i];
-
-    // Test offset with operation 1
-    if (i == 0)
-      ops[i].data.file.offset = 1;
+    // Create IO operation
+    fl_io_operation_t op;
+    memset(&op, 0, sizeof(op));
+    op.type = FL_IO_OP_WRITE;
+    op.handle = (void*)(uintptr_t)h_files[i];
+    op.data.file.buffer = buffers[i];
+    op.data.file.size = strlen(buffers[i]);
+    op.user_data = (void*)&user_datas[i];
 
     // Submit operation
-    err = io_submit(ctx, &ops[i]);
+    err = io_submit(ctx, &op);
     TEST_ASSERT(err == FL_IO_E_NONE);
 
     /* NOTE: IMPORTANT
@@ -253,7 +285,7 @@ int test_read_file_multiple()
   {
     // Verify operation result
     fprintf(stderr,
-            "Completion %u: id=%d, result=%d, bytes=%d\n", i,
+            "Completion %u: id=%d, result=%d, bytes=%u\n", i,
             *(int*)completed_ops[i].user_data,
             completed_ops[i].result,
             completed_ops[i].data.file.bytes_transferred);
@@ -266,31 +298,24 @@ int test_read_file_multiple()
     TEST_ASSERT(!seen[id - 1]);
     seen[id - 1] = true;
 
-    if (id == 1)
-    {
-      TEST_ASSERT(completed_ops[i].data.file.bytes_transferred == 14);
-      TEST_ASSERT(memcmp(buffers[0], "ello Firelink!", 15) ==
-                  0);
-    }
-    else if (id == 2)
-    {
-      TEST_ASSERT(completed_ops[i].data.file.bytes_transferred == 512);
-      for (size_t j = 0; j < 512; ++j)
-        TEST_ASSERT(buffers[1][j] == 'A');
-    }
-    else if (id == 3)
-    {
-      TEST_ASSERT(completed_ops[i].data.file.bytes_transferred == 0);
-      for (size_t j = 0; j < 512; ++j)
-        TEST_ASSERT(buffers[2][j] == (char)0xCC);
-    }
+    // Verify bytes transferred
+    TEST_ASSERT(completed_ops[i].data.file.bytes_transferred ==
+                strlen(buffers[id - 1]));
+
+    // Close handle
+    CloseFileHandle(h_files[id - 1]);
+    h_files[id - 1] = FL_INVALID_FILE_HANDLE;
+
+    // Verify file contents
+    TEST_ASSERT(verify_file_contents(
+      paths[id - 1], buffers[id - 1], strlen(buffers[id - 1])));
   }
 
   // Verify all user data checked
   for (unsigned int i = 0; i < 3; ++i)
     TEST_ASSERT(seen[i] != false);
 
-  // Assign 0 (Success) to return value
+  // Assign 0 (Success) ro return value
   result = 0;
 
 cleanup:
@@ -300,6 +325,121 @@ cleanup:
     CloseFileHandle(h_files[1]);
   if (h_files[2] != FL_INVALID_FILE_HANDLE)
     CloseFileHandle(h_files[2]);
+  if (ctx != NULL)
+    io_destroy(ctx);
+  return result;
+}
+
+int test_write_file_offset()
+{
+  // Initialize return value to 1(Failure)
+  int result = 1;
+
+  // Initialize error
+  fl_io_error_t err = FL_IO_E_NONE;
+
+  // File handle
+  FL_FileHandle h_file_1 = FL_INVALID_FILE_HANDLE;
+
+  // Test user data for the operation
+  int user_data = 1;
+  int user_data_offset = 2;
+
+  // Data to write
+  const char* data_str = "test";
+  const char* data_offset = "offset";
+
+  // Storage for completed operations
+  int completed_count = 0;
+  fl_io_completion_t completed_ops[32];
+  memset(completed_ops, 0, sizeof(completed_ops));
+
+  // IO context
+  fl_io_context_t* ctx = NULL;
+
+  // Open file
+  h_file_1 = GetFileHandle("test_write_file_offset.txt");
+  TEST_ASSERT(h_file_1 != FL_INVALID_FILE_HANDLE);
+
+  // Create IO context
+  ctx = io_create(backend);
+  TEST_ASSERT(ctx != NULL);
+
+  // Associate handle with IO context
+  err = io_associate(ctx, (void*)(uintptr_t)h_file_1);
+  TEST_ASSERT(err == FL_IO_E_NONE);
+
+  // Create IO operation
+  {
+    fl_io_operation_t op;
+    memset(&op, 0, sizeof(op));
+    op.type = FL_IO_OP_WRITE;
+    op.handle = (void*)(uintptr_t)h_file_1;
+    op.data.file.buffer = (void*)data_str;
+    op.data.file.size = strlen(data_str);
+    op.user_data = (void*)&user_data;
+
+    // Submit data
+    err = io_submit(ctx, &op);
+    TEST_ASSERT(err == FL_IO_E_NONE);
+  }
+
+  // Poll for completion(s)
+  err =
+    io_poll(ctx, completed_ops,
+            sizeof(completed_ops) / sizeof(completed_ops[0]),
+            10000, &completed_count);
+
+  TEST_ASSERT(err == FL_IO_E_NONE);
+  TEST_ASSERT(completed_count == 1);
+  TEST_ASSERT(completed_ops[0].result == FL_IO_E_NONE);
+  TEST_ASSERT(completed_ops[0].data.file.bytes_transferred ==
+              strlen(data_str));
+  TEST_ASSERT(*(int*)completed_ops[0].user_data == user_data);
+
+  // Create IO operation for offset data
+  fl_io_operation_t op2;
+  memset(&op2, 0, sizeof(op2));
+  op2.type = FL_IO_OP_WRITE;
+  op2.handle = (void*)(uintptr_t)h_file_1;
+  op2.data.file.buffer = (void*)data_offset;
+  op2.data.file.size = strlen(data_offset);
+  op2.data.file.offset = strlen(data_str);
+  op2.user_data = (void*)&user_data_offset;
+
+  // Submit offset data
+  err = io_submit(ctx, &op2);
+  TEST_ASSERT(err == FL_IO_E_NONE);
+
+  // Poll for completion(s)
+  err = io_poll(
+    ctx, completed_ops + 1,
+    sizeof(completed_ops) / sizeof(completed_ops[0]) - 1, 10000,
+    &completed_count);
+
+  TEST_ASSERT(err == FL_IO_E_NONE);
+  TEST_ASSERT(completed_count == 1);
+  TEST_ASSERT(completed_ops[1].result == FL_IO_E_NONE);
+  TEST_ASSERT(completed_ops[1].data.file.bytes_transferred ==
+              strlen(data_offset));
+  TEST_ASSERT(*(int*)completed_ops[1].user_data ==
+              user_data_offset);
+
+  // Close file
+  CloseFileHandle(h_file_1);
+  h_file_1 = FL_INVALID_FILE_HANDLE;
+
+  // Verify file contents
+  const char* expected = "testoffset";
+  TEST_ASSERT(verify_file_contents("test_write_file_offset.txt",
+                                   expected, strlen(expected)));
+
+  // Assign 0 (Success) ro return value
+  result = 0;
+
+cleanup:
+  if (h_file_1 != FL_INVALID_FILE_HANDLE)
+    CloseFileHandle(h_file_1);
   if (ctx != NULL)
     io_destroy(ctx);
   return result;

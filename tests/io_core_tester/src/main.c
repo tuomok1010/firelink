@@ -1,8 +1,8 @@
-#include "test_read_file.h"
-#include "test_write_file.h"
-#include "test_accept_connect.h"
-#include "test_send_recv.h"
-#include "test_send_to_recv_from.h"
+#include "basic/test_read_file.h"
+#include "basic/test_write_file.h"
+#include "basic/test_accept_connect.h"
+#include "basic/test_send_recv.h"
+#include "basic/test_send_to_recv_from.h"
 #include <stdio.h>
 
 int main(void)

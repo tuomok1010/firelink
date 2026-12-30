@@ -106,7 +106,7 @@ typedef struct
 
     struct
     {
-      struct sockaddr_storage dst;
+      struct sockaddr_storage addr;
     } connect;
 
     struct
@@ -377,36 +377,36 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
         break;
       }
 
-      char dst_addr_str[INET6_ADDRSTRLEN];
-      memset(dst_addr_str, 0, INET6_ADDRSTRLEN);
+      char addr_str[INET6_ADDRSTRLEN];
+      memset(addr_str, 0, INET6_ADDRSTRLEN);
       uint16_t port = 0;
 
-      if (op_data->data.connect.dst.ss_family == AF_INET)
+      if (op_data->data.connect.addr.ss_family == AF_INET)
       {
         inet_ntop(
           AF_INET,
-          &((struct sockaddr_in*)&op_data->data.connect.dst)
+          &((struct sockaddr_in*)&op_data->data.connect.addr)
              ->sin_addr,
-          dst_addr_str, INET6_ADDRSTRLEN);
+          addr_str, INET6_ADDRSTRLEN);
 
         port = ntohs(
-          ((struct sockaddr_in*)&op_data->data.connect.dst)
+          ((struct sockaddr_in*)&op_data->data.connect.addr)
             ->sin_port);
       }
-      else if (op_data->data.connect.dst.ss_family == AF_INET6)
+      else if (op_data->data.connect.addr.ss_family == AF_INET6)
       {
         inet_ntop(
           AF_INET6,
-          &((struct sockaddr_in6*)&op_data->data.connect.dst)
+          &((struct sockaddr_in6*)&op_data->data.connect.addr)
              ->sin6_addr,
-          dst_addr_str, INET6_ADDRSTRLEN);
+          addr_str, INET6_ADDRSTRLEN);
 
         port = ntohs(
-          ((struct sockaddr_in6*)&op_data->data.connect.dst)
+          ((struct sockaddr_in6*)&op_data->data.connect.addr)
             ->sin6_port);
       }
 
-      fprintf(stdout, "Connected to %s:%d\n", dst_addr_str,
+      fprintf(stdout, "Connected to %s:%d\n", addr_str,
               port);
     }
     break;
@@ -432,7 +432,7 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
         break;
       }
 
-      completion->data.stream.bytes_transferred =
+      completion->data.datagram.bytes_transferred =
         entry->dwNumberOfBytesTransferred;
     }
     break;
@@ -450,7 +450,7 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
     {
       completion->result = map_win_ntstatus((int)ov->Internal);
 
-      completion->data.stream.bytes_transferred =
+      completion->data.datagram.bytes_transferred =
         entry->dwNumberOfBytesTransferred;
 
       completion->result = iocp_address_from_native(
@@ -654,7 +654,7 @@ static fl_io_error_t iocp_connect(fl_io_context_t* ctx,
 
   socklen_t sock_len = sizeof(struct sockaddr_storage);
   fl_io_error_t err = iocp_address_to_native(
-    &op->data.connect.address, &op_data->data.connect.dst,
+    &op->data.connect.address, &op_data->data.connect.addr,
     &sock_len);
   if (err != FL_IO_E_NONE)
   {
@@ -670,7 +670,7 @@ static fl_io_error_t iocp_connect(fl_io_context_t* ctx,
   */
 
   if (lpfn_connect_ex(
-        s, (struct sockaddr*)&op_data->data.connect.dst,
+        s, (struct sockaddr*)&op_data->data.connect.addr,
         sock_len, NULL, 0, NULL, &op_data->ov) != TRUE)
   {
     int error = WSAGetLastError();

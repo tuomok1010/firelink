@@ -1,6 +1,5 @@
 #include "io_core/io_core.h"
 #include "io_core/io_error.h"
-#include "test_send_recv.h"
 
 #include <stdio.h>
 #include <stdint.h>
@@ -200,7 +199,7 @@ static void CloseSocket(FL_Socket s)
 }
 #endif
 
-int test_send_recv()
+int test_accept_connect()
 {
   // Initialize return value to 1(Failure)
   int result = 1;
@@ -208,23 +207,22 @@ int test_send_recv()
   // Initialize error
   fl_io_error_t err = FL_IO_E_NONE;
 
-  // Socket handles
+  // Socket handle
   FL_Socket listening_socket = FL_INVALID_SOCKET;
-  FL_Socket accepted_socket = FL_INVALID_SOCKET;
   FL_Socket connecting_socket = FL_INVALID_SOCKET;
 
   // Test user data for the operations
-  bool seen[4] = {false, false, false, false};
-  int user_datas[4] = {
-    1, 2, 3, 4}; // 1 = accept, 2 = connect, 3 = send, 4 = recv
+  bool seen[2] = {false, false};
+  int user_datas[2] = {1, 2}; // 1 = accept, 2 = connect
 
-  // Operations (must remain valid until IO completion
-  fl_io_operation_t ops[4];
-  memset(ops, 0, sizeof(ops));
+  // Buffers for data
+  char buffers[2][512];
+  memset(buffers[0], 0, 512);
+  memset(buffers[1], 0, 512);
 
   // Storage for completed operations
   int total_completed = 0;
-  fl_io_completion_t completed_ops[4];
+  fl_io_completion_t completed_ops[2];
   memset(completed_ops, 0, sizeof(completed_ops));
 
   // IO context
@@ -250,31 +248,43 @@ int test_send_recv()
   err = io_associate(ctx, (void*)(uintptr_t)connecting_socket);
   TEST_ASSERT(err == FL_IO_E_NONE);
 
-  // Create IO operation for accept
-  ops[0].type = FL_IO_OP_ACCEPT;
-  ops[0].handle = (void*)(uintptr_t)listening_socket;
-  ops[0].user_data = (void*)&user_datas[0];
+  // Create IO operation for accept NOTE: scoping in order to
+  // test io_operation_t lifetime
+  {
+    fl_io_operation_t accept_op;
+    memset(&accept_op, 0, sizeof(accept_op));
 
-  // Create IO operation for connect
-  ops[1].type = FL_IO_OP_CONNECT;
-  ops[1].handle = (void*)(uintptr_t)connecting_socket;
-  ops[1].user_data = (void*)&user_datas[1];
-  ops[1].data.connect.address.family = FL_IO_AF_INET;
-  ops[1].data.connect.address.port = 65000;
-  ops[1].data.connect.address.ip.ipv4[0] = 127;
-  ops[1].data.connect.address.ip.ipv4[1] = 0;
-  ops[1].data.connect.address.ip.ipv4[2] = 0;
-  ops[1].data.connect.address.ip.ipv4[3] = 1;
+    accept_op.type = FL_IO_OP_ACCEPT;
+    accept_op.handle = (void*)(uintptr_t)listening_socket;
+    accept_op.user_data = (void*)&user_datas[0];
 
-  // Submit accept operation
-  err = io_submit(ctx, &ops[0]);
-  TEST_ASSERT(err == FL_IO_E_NONE);
+    // Submit accept operation
+    err = io_submit(ctx, &accept_op);
+    TEST_ASSERT(err == FL_IO_E_NONE);
+  }
 
-  // Submit connect operation
-  err = io_submit(ctx, &ops[1]);
-  TEST_ASSERT(err == FL_IO_E_NONE);
+  // Create IO operation for connect NOTE: scoping in order to
+  // test io_operation_t lifetime
+  {
+    fl_io_operation_t connect_op;
+    memset(&connect_op, 0, sizeof(connect_op));
 
-  // Wait for accept and connect to complete
+    connect_op.type = FL_IO_OP_CONNECT;
+    connect_op.handle = (void*)(uintptr_t)connecting_socket;
+    connect_op.user_data = (void*)&user_datas[1];
+    connect_op.data.connect.address.family = FL_IO_AF_INET;
+    connect_op.data.connect.address.port = 65000;
+    connect_op.data.connect.address.ip.ipv4[0] = 127;
+    connect_op.data.connect.address.ip.ipv4[1] = 0;
+    connect_op.data.connect.address.ip.ipv4[2] = 0;
+    connect_op.data.connect.address.ip.ipv4[3] = 1;
+
+    // Submit connect operation
+    err = io_submit(ctx, &connect_op);
+    TEST_ASSERT(err == FL_IO_E_NONE);
+  }
+
+  // Poll for completions
   while (total_completed < 2)
   {
     int count = 0;
@@ -291,62 +301,6 @@ int test_send_recv()
 
   for (unsigned int i = 0; i < 2; ++i)
   {
-    TEST_ASSERT(completed_ops[i].result == FL_IO_E_NONE);
-    int id = *(int*)completed_ops[i].user_data;
-
-    // Accept operation
-    if (id == 1)
-    {
-      accepted_socket = (FL_Socket)(uintptr_t)completed_ops[i]
-                          .data.accept.socket;
-    }
-  }
-
-  // Buffers for sending and receiving
-  char send_buffer[512];
-  char recv_buffer[512];
-  memset(send_buffer, 0, 512);
-  memset(recv_buffer, 0, 512);
-
-  snprintf(send_buffer, sizeof(send_buffer), "test");
-
-  // Create IO operation for send
-  ops[2].type = FL_IO_OP_SEND;
-  ops[2].handle = (void*)(uintptr_t)connecting_socket;
-  ops[2].user_data = (void*)&user_datas[2];
-  ops[2].data.stream.buffer = send_buffer;
-  ops[2].data.stream.size = strlen(send_buffer);
-
-  // Create IO operation for recv
-  ops[3].type = FL_IO_OP_RECV;
-  ops[3].handle = (void*)(uintptr_t)accepted_socket;
-  ops[3].user_data = (void*)&user_datas[3];
-  ops[3].data.stream.buffer = recv_buffer;
-  ops[3].data.stream.size = sizeof(recv_buffer);
-
-  // Submit send operation
-  err = io_submit(ctx, &ops[2]);
-  TEST_ASSERT(err == FL_IO_E_NONE);
-
-  // Submit recv operation
-  err = io_submit(ctx, &ops[3]);
-  TEST_ASSERT(err == FL_IO_E_NONE);
-
-  // Wait for send and recv to complete
-  while (total_completed < 4)
-  {
-    int count = 0;
-    err = io_poll(ctx, &completed_ops[total_completed],
-                  4 - total_completed, 10000, &count);
-
-    TEST_ASSERT(err == FL_IO_E_NONE);
-    TEST_ASSERT(count > 0);
-
-    total_completed += count;
-  }
-
-  for (unsigned int i = 0; i < 4; ++i)
-  {
     // Verify operation result
     fprintf(stderr, "Completion %u: id=%d, result=%d\n", i,
             *(int*)completed_ops[i].user_data,
@@ -356,32 +310,19 @@ int test_send_recv()
 
     // Verify correct user_data
     int id = *(int*)completed_ops[i].user_data;
-    TEST_ASSERT(id >= 1 && id <= 4);
+    TEST_ASSERT(id >= 1 && id <= 2);
     TEST_ASSERT(!seen[id - 1]);
     seen[id - 1] = true;
 
-    // Send operation
-    if (id == 3)
+    // Accept operation
+    if (id == 1)
     {
-      TEST_ASSERT(
-        completed_ops[i].data.stream.bytes_transferred ==
-        strlen(send_buffer));
-
-      fprintf(stdout, "sent %d bytes\n",
-              completed_ops[i].data.stream.bytes_transferred);
+      fprintf(stdout, "accept op done\n");
     }
-    // Recv operation
-    else if (id == 4)
+    // Connect operation
+    else if (id == 2)
     {
-      TEST_ASSERT(
-        completed_ops[i].data.stream.bytes_transferred ==
-        strlen(send_buffer));
-      TEST_ASSERT(memcmp(recv_buffer, send_buffer,
-                         sizeof(recv_buffer)) == 0);
-
-      fprintf(stdout, "received %d bytes: %s\n",
-              completed_ops[i].data.stream.bytes_transferred,
-              recv_buffer);
+      fprintf(stdout, "connect op done\n");
     }
   }
 
@@ -392,8 +333,6 @@ cleanup:
   if (listening_socket != FL_INVALID_SOCKET)
     CloseSocket(listening_socket);
   if (connecting_socket != FL_INVALID_SOCKET)
-    CloseSocket(connecting_socket);
-  if (accepted_socket != FL_INVALID_SOCKET)
     CloseSocket(connecting_socket);
   if (ctx != NULL)
     io_destroy(ctx);
