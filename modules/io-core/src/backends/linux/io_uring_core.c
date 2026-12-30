@@ -65,7 +65,8 @@ typedef struct
 
 typedef struct
 {
-  fl_io_operation_t* op;
+  fl_io_op_type_t op_type;
+  void* user_data;
 
   union
   {
@@ -411,10 +412,10 @@ io_uring_process_completion(const struct io_uring_cqe* cqe,
     (io_uring_op_data_t*)cqe->user_data;
 
   completion->result = FL_IO_E_NONE;
-  completion->type = op_data->op->type;
-  completion->user_data = op_data->op->user_data;
+  completion->type = op_data->op_type;
+  completion->user_data = op_data->user_data;
 
-  switch (op_data->op->type)
+  switch (op_data->op_type)
   {
     case FL_IO_OP_READ:
     case FL_IO_OP_WRITE:
@@ -491,7 +492,7 @@ io_uring_process_completion(const struct io_uring_cqe* cqe,
 
       completion->result = io_uring_address_from_native(
         &op_data->data.datagram.addr,
-        &op_data->op->data.datagram.address);
+        &completion->data.datagram.address);
     }
     break;
 
@@ -555,7 +556,8 @@ static fl_io_error_t io_uring_read_file(fl_io_context_t* ctx,
   if (!op_data)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
 
   struct io_uring_sqe sqe;
   memset(&sqe, 0, sizeof(sqe));
@@ -612,7 +614,8 @@ static fl_io_error_t io_uring_write_file(fl_io_context_t* ctx,
   if (!op_data)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
 
   struct io_uring_sqe sqe;
   memset(&sqe, 0, sizeof(sqe));
@@ -666,7 +669,8 @@ static fl_io_error_t io_uring_accept(fl_io_context_t* ctx,
   if (!op_data)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
   op_data->data.accept.addr_len =
     sizeof(op_data->data.accept.addr);
 
@@ -723,7 +727,8 @@ static fl_io_error_t io_uring_connect(fl_io_context_t* ctx,
   if (!op_data)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
 
   fl_io_error_t err = io_uring__address_to_native(
     &op->data.connect.address, &op_data->data.connect.addr,
@@ -788,7 +793,8 @@ static fl_io_error_t io_uring_send(fl_io_context_t* ctx,
   if (!op_data)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
 
   struct io_uring_sqe sqe;
   memset(&sqe, 0, sizeof(sqe));
@@ -844,7 +850,8 @@ static fl_io_error_t io_uring_send_to(fl_io_context_t* ctx,
   if (!op_data)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
 
   fl_io_error_t err = io_uring__address_to_native(
     &op->data.datagram.address, &op_data->data.datagram.addr,
@@ -918,7 +925,8 @@ static fl_io_error_t io_uring_recv(fl_io_context_t* ctx,
   if (!op_data)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
 
   struct io_uring_sqe sqe;
   memset(&sqe, 0, sizeof(sqe));
@@ -974,7 +982,8 @@ static fl_io_error_t io_uring_recv_from(fl_io_context_t* ctx,
   if (!op_data)
     return FL_IO_E_UNKNOWN;
 
-  op_data->op = op;
+  op_data->op_type = op->type;
+  op_data->user_data = op->user_data;
   op_data->data.datagram.addr_len =
     sizeof(struct sockaddr_storage);
   op_data->data.datagram.vec.iov_base =
