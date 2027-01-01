@@ -6,7 +6,7 @@ extern "C"
 {
 #endif
 
-#include "../include/io_core/io_core.h"
+#include "io_core/io_core.h"
 
   struct fl_io_backend_vtable
   {

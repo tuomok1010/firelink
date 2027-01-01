@@ -1,6 +1,5 @@
-#include "io_error/io_error.h"
-
 #if defined(__linux__)
+#include "io_error.h"
 #include <errno.h>
 
 fl_io_error_t map_errno(unsigned int internal_error)

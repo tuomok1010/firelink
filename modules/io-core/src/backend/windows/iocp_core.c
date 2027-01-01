@@ -10,7 +10,7 @@
 
 #include "iocp_core.h"
 #include "../../error/io_error_internal.h"
-#include "../../socket/windows/ws_socket.h"
+#include "../../util/io_util_internal.h"
 
 #include <stdlib.h>
 #include <stdio.h>

@@ -1,12 +1,8 @@
-#ifndef FL_IO_WS_SOCKET_H
-#define FL_IO_WS_SOCKET_H
+#ifndef FL_IO_UTIL_INTERNAL_H
+#define FL_IO_UTIL_INTERNAL_H
 
-#include "io_socket/io_socket.h"
-
-#ifdef __cplusplus
-extern "C"
-{
-#endif
+#include "io_core/io_error.h"
+#include "io_core/io_types.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -14,6 +10,12 @@ extern "C"
 #endif
 #include <WinSock2.h>
 #include <WS2tcpip.h>
+#endif
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
 
   struct sockaddr_storage;
 
@@ -32,8 +34,6 @@ extern "C"
   fl_io_error_t
   address_from_native(const struct sockaddr_storage* src,
                       fl_socket_address_t* dst);
-
-#endif
 
 #ifdef __cplusplus
 }

@@ -6,7 +6,7 @@
 #include <stddef.h> // For size_t type
 #endif
 
-#include "io_error/io_error.h"
+#include "io_error.h"
 #include "io_operation.h"
 
 #ifdef __cplusplus
