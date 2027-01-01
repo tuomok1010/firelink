@@ -1,11 +1,11 @@
 #include "../include/io_core/io_core.h"
 
 #ifdef _WIN32
-#include "backends/windows/iocp_core.h"
+#include "backend/windows/iocp_core.h"
 #elif defined(__linux__)
-#include "backends/linux/io_uring_core.h"
+#include "backend/linux/io_uring_core.h"
 #endif
-#include "backends/portable/select_core.h"
+#include "backend/portable/select_core.h"
 
 #include <string.h>
 #include <stdlib.h>

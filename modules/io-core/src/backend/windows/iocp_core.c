@@ -9,7 +9,8 @@
 #include <Windows.h>
 
 #include "iocp_core.h"
-#include "../../io_backend_error.h"
+#include "../../error/io_error_internal.h"
+#include "../../socket/windows/ws_socket.h"
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -70,13 +71,6 @@ static fl_io_error_t iocp_process_accept_addresses(
   char* peer_addr_str, size_t peer_addr_str_len,
   uint16_t* local_port, uint16_t* peer_port,
   char* accept_addrs_buffer);
-static fl_io_error_t
-iocp_address_to_native(const fl_socket_address_t* src,
-                       struct sockaddr_storage* dst,
-                       socklen_t* dst_len);
-static fl_io_error_t
-iocp_address_from_native(const struct sockaddr_storage* src,
-                         fl_socket_address_t* dst);
 
 // Extented socket functions
 static LPFN_ACCEPTEX lpfn_accept_ex;
@@ -453,7 +447,7 @@ iocp_process_completion(const OVERLAPPED_ENTRY* entry,
       completion->data.datagram.bytes_transferred =
         entry->dwNumberOfBytesTransferred;
 
-      completion->result = iocp_address_from_native(
+      completion->result = address_from_native(
         &op_data->data.datagram.addr,
         &completion->data.datagram.address);
     }
@@ -653,7 +647,7 @@ static fl_io_error_t iocp_connect(fl_io_context_t* ctx,
   op_data->user_data = op->user_data;
 
   socklen_t sock_len = sizeof(struct sockaddr_storage);
-  fl_io_error_t err = iocp_address_to_native(
+  fl_io_error_t err = address_to_native(
     &op->data.connect.address, &op_data->data.connect.addr,
     &sock_len);
   if (err != FL_IO_E_NONE)
@@ -731,7 +725,7 @@ static fl_io_error_t iocp_send_to(fl_io_context_t* ctx,
   op_data->data.datagram.addr_len =
     sizeof(struct sockaddr_storage);
 
-  fl_io_error_t err = iocp_address_to_native(
+  fl_io_error_t err = address_to_native(
     &op->data.datagram.address, &op_data->data.datagram.addr,
     &op_data->data.datagram.addr_len);
   if (err != FL_IO_E_NONE)
@@ -1044,85 +1038,6 @@ static fl_io_error_t iocp_process_accept_addresses(
   }
 
   return FL_IO_E_NONE;
-}
-
-static fl_io_error_t
-iocp_address_to_native(const fl_socket_address_t* src,
-                       struct sockaddr_storage* dst,
-                       socklen_t* dst_len)
-{
-  memset(dst, 0, sizeof(*dst));
-
-  switch (src->family)
-  {
-    case FL_IO_AF_INET:
-    {
-      struct sockaddr_in* addr = (struct sockaddr_in*)dst;
-
-      addr->sin_family = AF_INET;
-      addr->sin_port = htons(src->port);
-      memcpy(&addr->sin_addr, src->ip.ipv4, 4);
-      *dst_len = sizeof(*addr);
-      return FL_IO_E_NONE;
-    }
-
-    case FL_IO_AF_INET6:
-    {
-      struct sockaddr_in6* addr = (struct sockaddr_in6*)dst;
-      addr->sin6_family = AF_INET6;
-      addr->sin6_port = htons(src->port);
-      memcpy(&addr->sin6_addr, src->ip.ipv6, 16);
-      *dst_len = sizeof(*addr);
-      return FL_IO_E_NONE;
-    }
-
-    default:
-      return FL_IO_E_ADDRESS_FAMILY_NOT_SUPPORTED;
-  }
-}
-
-static fl_io_error_t
-iocp_address_from_native(const struct sockaddr_storage* src,
-                         fl_socket_address_t* dst)
-{
-  if (src == NULL || dst == NULL)
-    return FL_IO_E_INVALID_ARGUMENT;
-
-  memset(dst, 0, sizeof(*dst));
-
-  switch (src->ss_family)
-  {
-    case AF_INET:
-    {
-      const struct sockaddr_in* addr =
-        (const struct sockaddr_in*)src;
-
-      dst->family = FL_IO_AF_INET;
-      dst->port = ntohs(addr->sin_port);
-
-      memcpy(dst->ip.ipv4, &addr->sin_addr,
-             sizeof(dst->ip.ipv4));
-
-      return FL_IO_E_NONE;
-    }
-
-    case AF_INET6:
-    {
-      const struct sockaddr_in6* addr =
-        (const struct sockaddr_in6*)src;
-
-      dst->family = FL_IO_AF_INET6;
-      dst->port = ntohs(addr->sin6_port);
-
-      memcpy(dst->ip.ipv6, &addr->sin6_addr,
-             sizeof(dst->ip.ipv6));
-
-      return FL_IO_E_NONE;
-    }
-
-    default:
-      return FL_IO_E_ADDRESS_FAMILY_NOT_SUPPORTED;
-  }
 }
 
 #endif

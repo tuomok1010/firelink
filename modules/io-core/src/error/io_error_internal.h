@@ -1,7 +1,7 @@
-#ifndef FL_IO_BACKEND_ERROR_H
-#define FL_IO_BACKEND_ERROR_H
+#ifndef FL_IO_ERROR_INTERNAL_H
+#define FL_IO_ERROR_INTERNAL_H
 
-#include "../include/io_core/io_error.h"
+#include "io_error/io_error.h"
 
 #ifdef __cplusplus
 extern "C"

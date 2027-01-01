@@ -1,7 +1,7 @@
 #ifndef FL_IO_URING_CORE_H
 #define FL_IO_URING_CORE_H
 
-#include "../../io_backend.h"
+#include "../io_backend_internal.h"
 
 #ifdef __cplusplus
 extern "C"

@@ -6,6 +6,7 @@ type = "static"
 
 [source]
 source_dirs = ["src"]
+include_dirs = ["include"]
 
 # Windows toolchain: General
 [target.windows.compiler]
@@ -22,7 +23,8 @@ executable = "llvm-lib.exe"
 
 [target.windows.source]
 exclude_dirs = [
-    "src/backends/linux"
+    "src/backend/linux",
+    "src/socket/linux"
 ]
 ##########
 
@@ -73,7 +75,8 @@ executable = "ar"
 
 [target.linux.source]
 exclude_dirs = [
-    "src/backends/windows"
+    "src/backend/windows",
+    "src/socket/windows"
 ]
 ##########
 
